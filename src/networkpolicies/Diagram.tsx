@@ -343,7 +343,7 @@ function NetworkPolicyFlow(
         edges={elements.edges}
         onNodesChange={onNodesChange}
         nodeTypes={nodeTypes}
-        colorMode={theme.palette.mode}
+        forceColorMode={theme.palette.mode}
         proOptions={{ hideAttribution: true }}
         // big policies only fit zoomed out
         minZoom={fitOptions.minZoom}
