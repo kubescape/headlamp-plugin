@@ -1,5 +1,5 @@
 import { createTheme, ThemeProvider } from '@mui/material/styles';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -92,7 +92,42 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
+
+function mockDiagramMeasurements() {
+  // jsdom has no layout engine. Supply sizes for React Flow's initial measurement.
+  vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockImplementation(function (
+    this: HTMLElement
+  ) {
+    return this.classList.contains('react-flow__node') ? 280 : 800;
+  });
+  vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (
+    this: HTMLElement
+  ) {
+    return this.classList.contains('react-flow__node') ? 80 : 500;
+  });
+  vi.stubGlobal(
+    'DOMMatrixReadOnly',
+    class {
+      m22 = 1;
+    }
+  );
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      constructor(private notify: ResizeObserverCallback) {}
+      observe(target: Element) {
+        if (target.classList.contains('react-flow__node')) {
+          queueMicrotask(() => this.notify([{ target } as ResizeObserverEntry], this));
+        }
+      }
+      unobserve() {}
+      disconnect() {}
+    }
+  );
+}
 
 function renderDiagram(mode: 'light' | 'dark') {
   return render(
@@ -125,7 +160,42 @@ describe('KubescapeNetworkPolicyDiagram', () => {
 
       const resetButton = screen.getByLabelText('Reset view');
       expect(resetButton.getAttribute('title')).toBe('Reset view');
-      expect(() => fireEvent.click(resetButton)).not.toThrow();
     }
   );
+
+  it('restores the measured layout and fits the viewport after moving a node and zooming', async () => {
+    mockDiagramMeasurements();
+    const { container } = renderDiagram('light');
+    const node = (await screen.findByText('Deployment web')).closest<HTMLElement>(
+      '.react-flow__node'
+    )!;
+    const viewport = container.querySelector<HTMLElement>('.react-flow__viewport')!;
+    const positions = () =>
+      Array.from(
+        container.querySelectorAll<HTMLElement>('.react-flow__node'),
+        n => n.style.transform
+      );
+    await waitFor(() => {
+      expect(container.querySelector<HTMLElement>('.react-flow')?.style.visibility).toBe('visible');
+      // Three 280px nodes cannot fit in the 800px viewport at the initial zoom.
+      expect(viewport.style.transform).toMatch(/scale\(0\./);
+    });
+    const layout = positions();
+    const originalPosition = node.style.transform;
+    const fitted = viewport.style.transform;
+
+    fireEvent.keyDown(node, { key: 'Enter' });
+    fireEvent.keyDown(node, { key: 'ArrowRight' });
+    fireEvent.click(container.querySelector('.react-flow__controls-zoomout')!);
+    await waitFor(() => {
+      expect(node.style.transform).not.toBe(originalPosition);
+      expect(viewport.style.transform).not.toBe(fitted);
+    });
+
+    fireEvent.click(screen.getByLabelText('Reset view'));
+    await waitFor(() => {
+      expect(positions()).toEqual(layout);
+      expect(viewport.style.transform).toBe(fitted);
+    });
+  });
 });
