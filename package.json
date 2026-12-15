@@ -40,7 +40,7 @@
     "@testing-library/react": "16.3.3"
   },
   "dependencies": {
-    "@dagrejs/dagre": "^3.1.4",
+    "@dagrejs/dagre": "^3.1.5",
     "@dagrejs/graphlib": "^4.0.7",
     "@xyflow/react": "^13.1.0"
   }
