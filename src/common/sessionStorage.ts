@@ -27,7 +27,7 @@ export function useSessionStorage<T>(
 export function setItemInSessionStorage<T>(key: KubescapeSettings, value: T) {
   const storageKey = `kubescape.${KubescapeSettings[key]}`;
 
-  if (value) {
+  if (value !== undefined && value !== null) {
     window.sessionStorage.setItem(storageKey, JSON.stringify(value));
   } else {
     window.sessionStorage.removeItem(storageKey);
