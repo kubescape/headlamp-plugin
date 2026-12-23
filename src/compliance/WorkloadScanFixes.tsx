@@ -17,7 +17,7 @@ import {
   Stack,
 } from '@mui/material';
 import * as yaml from 'js-yaml';
-import { cloneDeep } from 'lodash';
+import { cloneDeep, isPlainObject } from 'lodash';
 import { useSnackbar } from 'notistack';
 import { useEffect, useState } from 'react';
 import { saveToFile } from '../common/filedialog';
@@ -396,41 +396,61 @@ export function parseFixValue(fixPathValue: string): unknown {
   }
 }
 
-function evaluateRule(resource: any, path: string, fixPathText: string) {
-  const parts = path.split('.');
-  const fixPathValue = parseFixValue(fixPathText);
-
-  let element: any = resource;
-  for (const part of parts) {
-    const arrayMatch = part.match(/(\w+)\[([0-9]+)\]/); // e.g. containers[0]
-    if (arrayMatch) {
-      const field = arrayMatch[1];
-      const index = parseInt(arrayMatch[2]);
-
-      if (field in element) {
-        const list: [] = element[field];
-        if (list.length > index) {
-          if (part === parts[parts.length - 1]) {
-            element[field][index] = fixPathValue;
-            return; // done
-          }
-          element = element[field][index];
-        } else {
-          return; // the rule has a mismatch
-        }
-      } else {
-        element[field] = [{}]; // new array with 1 object
-        element = element[field][0];
-      }
-    } else {
-      if (part === parts[parts.length - 1]) {
-        element[part] = fixPathValue;
-        return; // done
-      }
-      if (!(part in element)) {
-        element[part] = {};
-      }
-      element = element[part];
+// The keys and indexes of a path such as metadata.labels[a.b/c], undefined when it does not parse
+function parseFixPath(path: string): (string | number)[] | undefined {
+  // .name, [0], ['key'], ["key"] or [key]
+  const step = /(?:^|\.)([^.[\]]+)|\[(\d+)\]|\['([^']+)'\]|\["([^"]+)"\]|\[([^[\]'"]+)\]/y;
+  const keys: (string | number)[] = [];
+  while (step.lastIndex < path.length) {
+    const match = step.exec(path);
+    if (!match) {
+      return undefined;
     }
+    const [, name, index, single, double, bare] = match;
+    const key = name ?? single ?? double ?? bare;
+    keys.push(index ? parseInt(index) : key);
   }
+  return keys;
+}
+
+function evaluateRule(resource: any, path: string, fixPathText: string) {
+  const keys = parseFixPath(path);
+  if (!keys) {
+    return;
+  }
+  // these fields only take text
+  const isText = ['labels', 'annotations', 'command', 'args'].includes(
+    String(keys[keys.length - 2])
+  );
+  setValue(resource, keys, isText ? fixPathText : parseFixValue(fixPathText));
+}
+
+// Returns false, and leaves the element as it is, when the path does not fit it
+function setValue(
+  element: any,
+  keys: (string | number)[],
+  value: unknown,
+  list?: string | number
+): boolean {
+  const [key, ...rest] = keys;
+  if (typeof key === 'number') {
+    // a value or a volume can be appended to a list, another object can only start an empty one
+    const canAppend = rest.length === 0 || element.length === 0 || list === 'volumes';
+    if (!Array.isArray(element) || key > element.length - (canAppend ? 0 : 1)) {
+      return false;
+    }
+  } else if (!isPlainObject(element) || key === '__proto__') {
+    return false;
+  }
+
+  if (rest.length === 0) {
+    element[key] = value;
+    return true;
+  }
+  const child = element[key] ?? (typeof rest[0] === 'number' ? [] : {});
+  if (!setValue(child, rest, value, key)) {
+    return false;
+  }
+  element[key] = child;
+  return true;
 }

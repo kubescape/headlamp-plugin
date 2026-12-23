@@ -178,7 +178,134 @@ function fixed(resource: object, fixPath: string, fixPathValue: string, failedPa
   return yaml.load(fixResource(structuredClone(resource), control, ''));
 }
 
+const drop = 'spec.containers[0].securityContext.capabilities.drop';
+const pod = (container: object) => ({ kind: 'Pod', spec: { containers: [container] } });
+const podDropping = (...caps: string[]) =>
+  pod({ securityContext: { capabilities: { drop: caps } } });
+const enforce = 'pod-security.kubernetes.io/enforce';
+const azureInternal = 'service.beta.kubernetes.io/azure-load-balancer-internal';
+const awsCert = 'service.beta.kubernetes.io/aws-load-balancer-ssl-cert';
+
+// each title is the regolibrary rule that gives the path and the value
+it.each([
+  [
+    'pod-security-admission-baseline-applied-1',
+    { kind: 'Namespace', metadata: { name: 'shop', labels: { team: 'a' } } },
+    `metadata.labels[${enforce}]`,
+    'baseline',
+    { kind: 'Namespace', metadata: { name: 'shop', labels: { team: 'a', [enforce]: 'baseline' } } },
+  ],
+  [
+    'label-usage-for-resources',
+    { kind: 'Pod', metadata: { name: 'web' } },
+    'metadata.labels[app]',
+    'YOUR_VALUE',
+    { kind: 'Pod', metadata: { name: 'web', labels: { app: 'YOUR_VALUE' } } },
+  ],
+  [
+    'k8s-common-labels-usage',
+    { kind: 'Deployment', spec: { template: { metadata: {} } } },
+    'spec.template.metadata.labels[app.kubernetes.io/name]',
+    'YOUR_VALUE',
+    {
+      kind: 'Deployment',
+      spec: { template: { metadata: { labels: { 'app.kubernetes.io/name': 'YOUR_VALUE' } } } },
+    },
+  ],
+  [
+    'ensure-https-loadbalancers-encrypted-with-tls-aws',
+    { kind: 'Service', metadata: {} },
+    `metadata.annotations['${awsCert}']`,
+    'AWS_LOADBALANCER_SSL_CERT',
+    { kind: 'Service', metadata: { annotations: { [awsCert]: 'AWS_LOADBALANCER_SSL_CERT' } } },
+  ],
+  [
+    'encrypt-traffic-to-https-load-balancers-with-tls-certificates',
+    { kind: 'Service', metadata: {} },
+    `metadata.annotations[${azureInternal}]`,
+    'true',
+    { kind: 'Service', metadata: { annotations: { [azureInternal]: 'true' } } },
+  ],
+  [
+    'drop-capability-netraw (no drop list)',
+    pod({ name: 'web' }),
+    `${drop}[0]`,
+    'NET_RAW',
+    {
+      kind: 'Pod',
+      spec: {
+        containers: [{ name: 'web', securityContext: { capabilities: { drop: ['NET_RAW'] } } }],
+      },
+    },
+  ],
+  [
+    'drop-capability-netraw (one capability dropped)',
+    podDropping('CHOWN'),
+    `${drop}[1]`,
+    'NET_RAW',
+    podDropping('CHOWN', 'NET_RAW'),
+  ],
+  [
+    'psp-required-drop-capabilities',
+    { kind: 'PodSecurityPolicy', spec: {} },
+    'spec.requiredDropCapabilities[0]',
+    'ALL',
+    { kind: 'PodSecurityPolicy', spec: { requiredDropCapabilities: ['ALL'] } },
+  ],
+  [
+    'ensure-that-the-api-server-profiling-argument-is-set-to-false',
+    pod({ command: ['kube-apiserver', '--secure-port=8443'] }),
+    'spec.containers[0].command[2]',
+    '--profiling=false',
+    pod({ command: ['kube-apiserver', '--secure-port=8443', '--profiling=false'] }),
+  ],
+  [
+    'ensure-that-the-api-server-audit-log-maxsize-argument-is-set-to-100-or-as-appropriate',
+    pod({ command: ['kube-apiserver', '--audit-log-maxsize', '5'] }),
+    'spec.containers[0].command[2]',
+    '100',
+    pod({ command: ['kube-apiserver', '--audit-log-maxsize', '100'] }),
+  ],
+  [
+    'ensure-external-secrets-storage-is-in-use',
+    { kind: 'Pod', spec: {} },
+    'spec.volumes[0].name',
+    'YOUR_VOLUME_NAME',
+    { kind: 'Pod', spec: { volumes: [{ name: 'YOUR_VOLUME_NAME' }] } },
+  ],
+  [
+    'ensure-external-secrets-storage-is-in-use (one volume)',
+    { kind: 'Pod', spec: { volumes: [{ name: 'tmp' }] } },
+    'spec.volumes[1].name',
+    'YOUR_VOLUME_NAME',
+    { kind: 'Pod', spec: { volumes: [{ name: 'tmp' }, { name: 'YOUR_VOLUME_NAME' }] } },
+  ],
+])('follows the fix path of %s', (_, resource, path, value, expected) => {
+  expect(fixed(resource, path, value)).toEqual(expected);
+});
+
+it.each([
+  ['an index past the end of a list', `${drop}[2]`],
+  ['an index past the start of a missing list', 'spec.containers[0].args[1]'],
+  ['a container that is not there', 'spec.containers[1].securityContext.privileged'],
+  ['a key of a list', 'spec.containers[web].image'],
+  ['an index of an object', 'spec[0]'],
+  ['a field of a text', 'kind.name'],
+  ['an unclosed bracket', 'metadata.labels[app'],
+  ['an unclosed quote', "metadata.labels['app]"],
+  ['an empty key', 'metadata.labels[]'],
+  ['an empty field', 'metadata..labels'],
+])('leaves the resource as it is for %s', (_, path) => {
+  const resource = podDropping('CHOWN');
+  expect(fixed(resource, path, 'value')).toEqual(resource);
+});
+
 it.each(['data[password]', 'spec.containers[0].image'])('does not empty %s', failedPath => {
   const resource = { data: { password: 'secret' }, spec: { containers: [{ image: 'nginx' }] } };
   expect(fixed(resource, '', '', failedPath)).toEqual(resource);
+});
+
+it('does not write to the prototype of objects', () => {
+  fixed({}, '__proto__.polluted', 'yes');
+  expect({}).not.toHaveProperty('polluted');
 });
