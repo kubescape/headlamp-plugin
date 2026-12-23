@@ -103,6 +103,12 @@ Contributions are welcome! Please fork the repository and submit a pull request.
 
 See [GOVERNANCE.md](./GOVERNANCE.md) for project governance, and [ADOPTERS.md](./ADOPTERS.md) for the centralized adopter list and registration guidelines.
 
+## Contributors
+
+<a href="https://github.com/kubescape/headlamp-plugin/graphs/contributors">
+  <img src="https://contrib.rocks/image?repo=kubescape/headlamp-plugin" alt="Contributors" />
+</a>
+
 ## License
 
 This project is licensed under the Apache-2.0 License. See the LICENSE file for details.
