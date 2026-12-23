@@ -208,7 +208,11 @@ function Fix(
 
   const original = yaml.dump(strippedResource);
 
-  const fixedYAML = fixResource(cloneDeep(strippedResource), control, rulePathPrefix ?? '');
+  const { fixedYAML, incomplete } = fixResource(
+    cloneDeep(strippedResource),
+    control,
+    rulePathPrefix ?? ''
+  );
   const lines = fixedYAML.match(/\n/g)?.length ?? 10;
 
   return (
@@ -228,7 +232,7 @@ function Fix(
         }}
         fixedYAML={fixedYAML}
         unchanged={fixedYAML === original}
-        incomplete={hasPlaceholder(control, rulePathPrefix ?? '')}
+        incomplete={incomplete}
       />
       <DiffEditor
         theme={editorTheme}
@@ -347,20 +351,13 @@ function FixActions(
 // Values that the rules leave to the user, such as YOUR_VALUE or <path/to/ca.crt>
 const PLACEHOLDER = /YOUR_[A-Z]|REMOVE_[A-Z]|<[^>]+>|AWS_LOADBALANCER_SSL_CERT/;
 
-function hasPlaceholder(control: WorkloadConfigurationScan.Control, prefix: string): boolean {
-  return control.rules.some(rule =>
-    rule.paths?.some(
-      ({ fixPath, fixPathValue }) => fixPath.startsWith(prefix) && PLACEHOLDER.test(fixPathValue)
-    )
-  );
-}
-
-// Amend the resource as per fixPath recommendations
+// Amend the resource as per fixPath recommendations, incomplete when a placeholder was written
 export function fixResource(
   resource: any,
   control: WorkloadConfigurationScan.Control,
   prefix: string
-): string {
+): { fixedYAML: string; incomplete: boolean } {
+  let incomplete = false;
   if (control.rules) {
     for (const rule of control.rules) {
       if (!rule.paths) {
@@ -373,14 +370,15 @@ export function fixResource(
 
           if ((prefix && path.startsWith(prefix)) || (!prefix && !isRelatedObjectFix)) {
             path = path.replace(prefix, '');
-            evaluateRule(resource, path, rulePath.fixPathValue);
+            const written = evaluateRule(resource, path, rulePath.fixPathValue);
+            incomplete ||= written && PLACEHOLDER.test(rulePath.fixPathValue);
           }
         }
       }
     }
   }
 
-  return yaml.dump(resource);
+  return { fixedYAML: yaml.dump(resource), incomplete };
 }
 
 /**
@@ -413,16 +411,17 @@ function parseFixPath(path: string): (string | number)[] | undefined {
   return keys;
 }
 
-function evaluateRule(resource: any, path: string, fixPathText: string) {
+// Returns false when nothing was written
+function evaluateRule(resource: any, path: string, fixPathText: string): boolean {
   const keys = parseFixPath(path);
   if (!keys) {
-    return;
+    return false;
   }
   // these fields only take text
   const isText = ['labels', 'annotations', 'command', 'args'].includes(
     String(keys[keys.length - 2])
   );
-  setValue(resource, keys, isText ? fixPathText : parseFixValue(fixPathText));
+  return setValue(resource, keys, isText ? fixPathText : parseFixValue(fixPathText));
 }
 
 // Returns false, and leaves the element as it is, when the path does not fit it

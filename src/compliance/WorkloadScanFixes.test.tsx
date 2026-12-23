@@ -46,6 +46,7 @@ vi.mock('../rego', () => ({ useRegoData: () => ({ controls: [] }) }));
 
 let scanKind = 'Deployment';
 let fixPathValue = 'false';
+let otherPaths: object[] = [];
 vi.mock('../model', () => ({
   workloadConfigurationScanClass: {},
   fetchObject: async () => ({
@@ -70,6 +71,7 @@ vi.mock('../model', () => ({
                   fixPathValue,
                   failedPath: '',
                 },
+                ...otherPaths,
               ],
             },
           ],
@@ -90,6 +92,7 @@ const deployment = {
 beforeEach(() => {
   scanKind = 'Deployment';
   fixPathValue = 'false';
+  otherPaths = [];
   mocks.request.mockReset().mockResolvedValue(structuredClone(deployment));
   mocks.put.mockReset().mockResolvedValue({});
   // the permission check of Apply fix does not get an answer, so it stays enabled
@@ -172,10 +175,22 @@ it.each([
   );
 });
 
+it.each([
+  ['a related object', 'relatedObjects[0].metadata.labels[app]'],
+  ['a path that does not fit the resource', 'spec.template.spec.containers[1].image'],
+])('offers to apply when only %s has a placeholder', async (_, fixPath) => {
+  otherPaths = [{ fixPath, fixPathValue: 'YOUR_VALUE', failedPath: '' }];
+  render(<KubescapeWorkloadConfigurationScanFixes />);
+
+  const button = await screen.findByRole('button', { name: 'Apply fix' });
+  expect(button).toHaveProperty('disabled', false);
+  expect(screen.getByTestId('fixed').textContent).not.toContain('YOUR_VALUE');
+});
+
 // the resource after the fix, read back from the YAML that Apply sends
 function fixed(resource: object, fixPath: string, fixPathValue: string, failedPath = '') {
   const control: any = { rules: [{ paths: [{ fixPath, fixPathValue, failedPath }] }] };
-  return yaml.load(fixResource(structuredClone(resource), control, ''));
+  return yaml.load(fixResource(structuredClone(resource), control, '').fixedYAML);
 }
 
 const drop = 'spec.containers[0].securityContext.capabilities.drop';
