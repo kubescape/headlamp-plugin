@@ -45,6 +45,7 @@ vi.mock('../common/ScanNowButton', () => ({ ScanNowButton: () => <button>Scan no
 vi.mock('../rego', () => ({ useRegoData: () => ({ controls: [] }) }));
 
 let scanKind = 'Deployment';
+let fixPathValue = 'false';
 vi.mock('../model', () => ({
   workloadConfigurationScanClass: {},
   fetchObject: async () => ({
@@ -66,7 +67,7 @@ vi.mock('../model', () => ({
                 {
                   fixPath:
                     'spec.template.spec.containers[0].securityContext.allowPrivilegeEscalation',
-                  fixPathValue: 'false',
+                  fixPathValue,
                   failedPath: '',
                 },
               ],
@@ -88,6 +89,7 @@ const deployment = {
 
 beforeEach(() => {
   scanKind = 'Deployment';
+  fixPathValue = 'false';
   mocks.request.mockReset().mockResolvedValue(structuredClone(deployment));
   mocks.put.mockReset().mockResolvedValue({});
   // the permission check of Apply fix does not get an answer, so it stays enabled
@@ -152,6 +154,22 @@ it('gives fix values the type of the field', () => {
   expect(parseFixValue('1000')).toBe(1000);
   expect(parseFixValue('RuntimeDefault')).toBe('RuntimeDefault');
   expect(parseFixValue('')).toBe('');
+});
+
+it.each([
+  'YOUR_VALUE',
+  'REMOVE_GROUP_0',
+  '--client-ca-file=<path/to/client-ca.crt>',
+  'AWS_LOADBALANCER_SSL_CERT',
+])('does not offer to apply the placeholder %s', async value => {
+  fixPathValue = value;
+  render(<KubescapeWorkloadConfigurationScanFixes />);
+
+  expect(await screen.findByRole('button', { name: 'Apply fix' })).toHaveProperty('disabled', true);
+  expect(screen.getByRole('button', { name: 'Download fixed YAML' })).toHaveProperty(
+    'disabled',
+    false
+  );
 });
 
 // the resource after the fix, read back from the YAML that Apply sends

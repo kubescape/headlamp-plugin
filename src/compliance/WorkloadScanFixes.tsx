@@ -228,6 +228,7 @@ function Fix(
         }}
         fixedYAML={fixedYAML}
         unchanged={fixedYAML === original}
+        incomplete={hasPlaceholder(control, rulePathPrefix ?? '')}
       />
       <DiffEditor
         theme={editorTheme}
@@ -254,9 +255,11 @@ function FixActions(
     updateCheck: AccessCheck;
     fixedYAML: string;
     unchanged: boolean;
+    incomplete: boolean;
   }>
 ) {
-  const { kind, name, namespace, cluster, path, updateCheck, fixedYAML, unchanged } = props;
+  const { kind, name, namespace, cluster, path, updateCheck, fixedYAML, unchanged, incomplete } =
+    props;
   const { enqueueSnackbar } = useSnackbar();
   const [confirming, setConfirming] = useState(false);
   const [applying, setApplying] = useState(false);
@@ -301,7 +304,7 @@ function FixActions(
               size="small"
               variant="outlined"
               color="warning"
-              disabled={!allowed || unchanged || applied}
+              disabled={!allowed || unchanged || incomplete || applied}
               startIcon={<Icon icon="mdi:wrench-check-outline" />}
               onClick={() => setConfirming(true)}
             >
@@ -338,6 +341,17 @@ function FixActions(
         </DialogActions>
       </Dialog>
     </>
+  );
+}
+
+// Values that the rules leave to the user, such as YOUR_VALUE or <path/to/ca.crt>
+const PLACEHOLDER = /YOUR_[A-Z]|REMOVE_[A-Z]|<[^>]+>|AWS_LOADBALANCER_SSL_CERT/;
+
+function hasPlaceholder(control: WorkloadConfigurationScan.Control, prefix: string): boolean {
+  return control.rules.some(rule =>
+    rule.paths?.some(
+      ({ fixPath, fixPathValue }) => fixPath.startsWith(prefix) && PLACEHOLDER.test(fixPathValue)
+    )
   );
 }
 
