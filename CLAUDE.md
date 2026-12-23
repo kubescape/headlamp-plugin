@@ -56,7 +56,7 @@ The plugin integrates with Headlamp through `@kinvolk/headlamp-plugin` framework
 - Configuration scanning and compliance reporting
 - Uses `WorkloadConfigurationScan` and `WorkloadConfigurationScanSummary` CRDs
 - Main components: `Compliance.tsx`, `WorkloadScanDetails.tsx`, `ControlResults.tsx`
-- A control's fix can be downloaded as YAML or applied after confirmation (`WorkloadScanFixes.tsx`); the update carries the resourceVersion, so a changed resource gives a 409 instead of being overwritten
+- A control's fix can be downloaded as YAML or applied after confirmation (`WorkloadScanFixes.tsx`); the update carries the resourceVersion, so a changed resource gives a 409 instead of being overwritten. Apply stays disabled while a fix value is a placeholder such as `YOUR_VALUE`
 
 #### 2. Vulnerabilities (`src/vulnerabilities/`)  
 - Container image vulnerability scanning
