@@ -38,12 +38,14 @@ vi.mock('@monaco-editor/react', () => ({
 }));
 vi.mock('../common/url', () => ({
   // control, name, namespace, (unused), cluster
-  getURLSegments: () => ['C-0016', 'deployment-web', 'shop', 'cluster-a'],
+  getURLSegments: () => ['C-0016', 'deployment-web', 'shop', `cluster-${testNumber}`],
 }));
 vi.mock('../common/filedialog', () => ({ saveToFile: mocks.saveToFile }));
 vi.mock('../common/ScanNowButton', () => ({ ScanNowButton: () => <button>Scan now</button> }));
 vi.mock('../rego', () => ({ useRegoData: () => ({ controls: [] }) }));
 
+// permission answers are remembered per cluster, so each test gets its own
+let testNumber = 0;
 let scanKind = 'Deployment';
 let fixPathValue = 'false';
 let otherPaths: object[] = [];
@@ -90,13 +92,13 @@ const deployment = {
 };
 
 beforeEach(() => {
+  testNumber += 1;
   scanKind = 'Deployment';
   fixPathValue = 'false';
   otherPaths = [];
   mocks.request.mockReset().mockResolvedValue(structuredClone(deployment));
   mocks.put.mockReset().mockResolvedValue({});
-  // the permission check of Apply fix does not get an answer, so it stays enabled
-  mocks.post.mockReset();
+  mocks.post.mockReset().mockResolvedValue({ status: { allowed: true } });
 });
 afterEach(cleanup);
 
@@ -110,7 +112,7 @@ it('applies the fixed resource with its resource version, after confirmation', a
   await waitFor(() => expect(mocks.put).toHaveBeenCalledTimes(1));
   const [path, applied, , options] = mocks.put.mock.calls[0];
   expect(path).toBe('/apis/apps/v1/namespaces/shop/deployments/web');
-  expect(options).toEqual({ cluster: 'cluster-a' });
+  expect(options).toEqual({ cluster: `cluster-${testNumber}` });
   expect(applied.metadata.resourceVersion).toBe('42');
   expect(applied.metadata.managedFields).toBeUndefined();
   expect(applied.status).toBeUndefined();
@@ -159,6 +161,12 @@ it('gives fix values the type of the field', () => {
   expect(parseFixValue('')).toBe('');
 });
 
+// Apply fix stays enabled until the permission check is answered, so wait for it
+async function checkedApplyButton() {
+  await waitFor(() => expect(mocks.post).toHaveBeenCalled());
+  return screen.getByRole('button', { name: 'Apply fix' });
+}
+
 it.each([
   'YOUR_VALUE',
   'REMOVE_GROUP_0',
@@ -168,7 +176,7 @@ it.each([
   fixPathValue = value;
   render(<KubescapeWorkloadConfigurationScanFixes />);
 
-  expect(await screen.findByRole('button', { name: 'Apply fix' })).toHaveProperty('disabled', true);
+  expect(await checkedApplyButton()).toHaveProperty('disabled', true);
   expect(screen.getByRole('button', { name: 'Download fixed YAML' })).toHaveProperty(
     'disabled',
     false
@@ -182,8 +190,7 @@ it.each([
   otherPaths = [{ fixPath, fixPathValue: 'YOUR_VALUE', failedPath: '' }];
   render(<KubescapeWorkloadConfigurationScanFixes />);
 
-  const button = await screen.findByRole('button', { name: 'Apply fix' });
-  expect(button).toHaveProperty('disabled', false);
+  expect(await checkedApplyButton()).toHaveProperty('disabled', false);
   expect(screen.getByTestId('fixed').textContent).not.toContain('YOUR_VALUE');
 });
 
