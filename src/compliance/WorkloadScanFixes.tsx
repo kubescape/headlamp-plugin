@@ -353,7 +353,7 @@ export function fixResource(
         continue;
       }
       for (const rulePath of rule.paths) {
-        let path = rulePath.fixPath.length > 0 ? rulePath.fixPath : rulePath.failedPath;
+        let path = rulePath.fixPath; // a failed path has no value to write
         if (path) {
           const isRelatedObjectFix = path.startsWith('relatedObjects');
 

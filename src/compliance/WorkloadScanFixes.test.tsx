@@ -1,7 +1,11 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import * as yaml from 'js-yaml';
 import type { ReactNode } from 'react';
 import { vi } from 'vitest';
-import KubescapeWorkloadConfigurationScanFixes, { parseFixValue } from './WorkloadScanFixes';
+import KubescapeWorkloadConfigurationScanFixes, {
+  fixResource,
+  parseFixValue,
+} from './WorkloadScanFixes';
 
 const mocks = vi.hoisted(() => ({
   request: vi.fn(),
@@ -148,4 +152,15 @@ it('gives fix values the type of the field', () => {
   expect(parseFixValue('1000')).toBe(1000);
   expect(parseFixValue('RuntimeDefault')).toBe('RuntimeDefault');
   expect(parseFixValue('')).toBe('');
+});
+
+// the resource after the fix, read back from the YAML that Apply sends
+function fixed(resource: object, fixPath: string, fixPathValue: string, failedPath = '') {
+  const control: any = { rules: [{ paths: [{ fixPath, fixPathValue, failedPath }] }] };
+  return yaml.load(fixResource(structuredClone(resource), control, ''));
+}
+
+it.each(['data[password]', 'spec.containers[0].image'])('does not empty %s', failedPath => {
+  const resource = { data: { password: 'secret' }, spec: { containers: [{ image: 'nginx' }] } };
+  expect(fixed(resource, '', '', failedPath)).toEqual(resource);
 });
