@@ -251,6 +251,18 @@ it.each([
 });
 
 it.each([
+  ['{labels: {YOUR_LABEL: app}}', true],
+  ["{labels: {'<owner>': app}}", true],
+  ["{labels: {'<': '>'}}", false],
+  [`{args: &shared ['echo "<ready>"'], other: *shared}`, true],
+  ['&shared {other: *shared}', false],
+] as const)('checks mapping keys and YAML aliases in %s', (fixPathValue, incomplete) => {
+  const path = { fixPath: 'spec', fixPathValue, failedPath: '' };
+  const control: any = { rules: [{ paths: [path] }] };
+  expect(fixResource({}, control, '').incomplete).toBe(incomplete);
+});
+
+it.each([
   ['{allowPrivilegeEscalation: false}', false],
   ['{allowPrivilegeEscalation: false, runAsUser: YOUR_VALUE}', true],
 ] as const)('checks the replacement security context %s', async (replacement, disabled) => {

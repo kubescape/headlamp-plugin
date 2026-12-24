@@ -355,18 +355,23 @@ const PRINTED_TAG = /^(?:printf|echo)\s+(['"])<[a-z][a-z0-9]*>\1$/;
 
 type FixPath = (string | number)[];
 
-function hasPlaceholder(value: unknown, keys: FixPath, parents = new Set<object>()): boolean {
+function hasPlaceholder(
+  value: unknown,
+  keys: FixPath,
+  seen = { commands: new Set<object>(), other: new Set<object>() }
+): boolean {
   if (value !== null && typeof value === 'object') {
-    // A placeholder must be contained in one scalar. YAML aliases can form cycles.
-    if (parents.has(value)) {
+    // YAML aliases can be shared or cyclic. A list used as args may also
+    // appear elsewhere, where a printed tag is still a placeholder.
+    const field = keys[keys.length - 1];
+    const visited = field === 'command' || field === 'args' ? seen.commands : seen.other;
+    if (visited.has(value)) {
       return false;
     }
-    parents.add(value);
-    const found = Object.entries(value).some(([key, child]) =>
-      hasPlaceholder(child, [...keys, key], parents)
+    visited.add(value);
+    return Object.entries(value).some(
+      ([key, child]) => PLACEHOLDER.test(key) || hasPlaceholder(child, [...keys, key], seen)
     );
-    parents.delete(value);
-    return found;
   }
   if (typeof value !== 'string') {
     return false;
