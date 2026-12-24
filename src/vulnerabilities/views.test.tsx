@@ -161,7 +161,12 @@ it('refreshes image evaluation time through the existing hook and preserves reco
   await act(async () => receive({ metadata: second.metadata, jsonData: second }));
   expect(valueFor('Last evaluated').querySelector('time')?.dateTime).toBe(T2);
   expect(valueFor('Scan record created').textContent).toBe(T0);
-  expect(mocks.imageGet.mock.calls.every(call => call[4].cluster === 'cluster-a')).toBe(true);
+  for (const call of mocks.imageGet.mock.calls) {
+    expect(call[4]).toMatchObject({
+      cluster: 'cluster-a',
+      queryParams: { resourceVersion: 'fullSpec' },
+    });
+  }
   expect(screen.getByText('CVE-1')).toBeTruthy();
 });
 
@@ -692,6 +697,19 @@ it('keeps workload navigation on the source cluster and uses the relevant SBOM n
   expect(screen.getByLabelText('1 High findings').getAttribute('href')).toBe(
     '/cluster-b/workload/workloads/workload-123?severity=High'
   );
+});
+
+it('exports a scan time without inventing an evaluation time for a legacy image', () => {
+  const image = toImageScan(manifest(null));
+  const workload = toWorkloadScan(summary(), new Map([[getImageScanKey(image), image]]));
+  render(<ImageList workloadScans={[{ ...workload, scannedAt: T2 }]} />);
+
+  fireEvent.click(screen.getByRole('button', { name: 'Export CSV' }));
+  const [header, values] = mocks.saveToFile.mock.calls[0][0]
+    .split('\r\n')
+    .map((line: string) => line.split(','));
+  expect(values[header.indexOf('Last evaluated')]).toBe('');
+  expect(values[header.indexOf('Last scanned')]).toBe(T2);
 });
 
 it('links image severity counts to the findings of that severity', () => {
