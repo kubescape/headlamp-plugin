@@ -96,6 +96,7 @@ beforeEach(() => {
   scanKind = 'Deployment';
   fixPathValue = 'false';
   otherPaths = [];
+  mocks.saveToFile.mockReset();
   mocks.request.mockReset().mockResolvedValue(structuredClone(deployment));
   mocks.put.mockReset().mockResolvedValue({});
   mocks.post.mockReset().mockResolvedValue({ status: { allowed: true } });
@@ -171,6 +172,9 @@ it.each([
   'YOUR_VALUE',
   'REMOVE_GROUP_0',
   '--client-ca-file=<path/to/client-ca.crt>',
+  '<your-tls-definition>',
+  '<your encrypted storage class>',
+  '{"aescbc" | "secretbox" | "kms" : <provider config>}',
   'AWS_LOADBALANCER_SSL_CERT',
 ])('does not offer to apply the placeholder %s', async value => {
   fixPathValue = value;
@@ -194,6 +198,43 @@ it.each([
   expect(screen.getByTestId('fixed').textContent).not.toContain('YOUR_VALUE');
 });
 
+it.each([
+  ['args', "printf '<ready>'", false],
+  ['command', 'echo "<ready>"', false],
+  ['args', "printf '<ready>' --client-ca-file=<path/to/client-ca.crt>", true],
+  ['args', "tool --config '<file>'", true],
+  ['command', '--client-ca-file=<path/to/client-ca.crt>', true],
+] as const)('checks %s for placeholders in %s', async (field, value, disabled) => {
+  const fixPath = `spec.template.spec.containers[0].${field}[0]`;
+  otherPaths = [{ fixPath, fixPathValue: value, failedPath: '' }];
+  render(<KubescapeWorkloadConfigurationScanFixes />);
+
+  const button = await checkedApplyButton();
+  fireEvent.click(screen.getByRole('button', { name: 'Download fixed YAML' }));
+  const downloaded = yaml.load(mocks.saveToFile.mock.calls[0][0]) as any;
+  expect(downloaded.spec.template.spec.containers[0][field]).toEqual([value]);
+  expect(button).toHaveProperty('disabled', disabled);
+});
+
+it.each([
+  ['{allowPrivilegeEscalation: false}', false],
+  ['{allowPrivilegeEscalation: false, runAsUser: YOUR_VALUE}', true],
+] as const)('checks the replacement security context %s', async (replacement, disabled) => {
+  fixPathValue = 'YOUR_VALUE';
+  otherPaths = [
+    {
+      fixPath: 'spec.template.spec.containers[0].securityContext',
+      fixPathValue: replacement,
+      failedPath: '',
+    },
+  ];
+  render(<KubescapeWorkloadConfigurationScanFixes />);
+
+  const button = await checkedApplyButton();
+  expect(screen.getByTestId('fixed').textContent).toContain('allowPrivilegeEscalation: false');
+  expect(button).toHaveProperty('disabled', disabled);
+});
+
 // the resource after the fix, read back from the YAML that Apply sends
 function fixed(resource: object, fixPath: string, fixPathValue: string, failedPath = '') {
   const control: any = { rules: [{ paths: [{ fixPath, fixPathValue, failedPath }] }] };
@@ -207,6 +248,20 @@ const podDropping = (...caps: string[]) =>
 const enforce = 'pod-security.kubernetes.io/enforce';
 const azureInternal = 'service.beta.kubernetes.io/azure-load-balancer-internal';
 const awsCert = 'service.beta.kubernetes.io/aws-load-balancer-ssl-cert';
+
+it.each([
+  ['YOUR_VALUE', 'baseline', false],
+  ['baseline', 'YOUR_VALUE', true],
+] as const)('checks the final label when two rules write %s then %s', (first, last, incomplete) => {
+  const rule = (fixPathValue: string) => ({
+    paths: [{ fixPath: `metadata.labels[${enforce}]`, fixPathValue, failedPath: '' }],
+  });
+  const control: any = { rules: [rule(first), rule(last)] };
+  const resource = { kind: 'Namespace', metadata: { annotations: { note: 'YOUR_VALUE' } } };
+  const result = fixResource(resource, control, '');
+  expect(yaml.load(result.fixedYAML)).toMatchObject({ metadata: { labels: { [enforce]: last } } });
+  expect(result.incomplete).toBe(incomplete);
+});
 
 // each title is the regolibrary rule that gives the path and the value
 it.each([
