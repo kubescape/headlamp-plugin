@@ -17,7 +17,7 @@ import {
   Stack,
 } from '@mui/material';
 import * as yaml from 'js-yaml';
-import { cloneDeep, isPlainObject } from 'lodash';
+import { cloneDeep, get, isPlainObject } from 'lodash';
 import { useSnackbar } from 'notistack';
 import { useEffect, useState } from 'react';
 import { saveToFile } from '../common/filedialog';
@@ -350,34 +350,48 @@ function FixActions(
 
 // Values that the rules leave to the user, such as YOUR_VALUE or <path/to/ca.crt>
 const PLACEHOLDER = /YOUR_[A-Z]|REMOVE_[A-Z]|<[^>]+>|AWS_LOADBALANCER_SSL_CERT/;
+// Only exempt a command printing a quoted tag. A quoted flag value may still need filling in.
+const PRINTED_TAG = /^(?:printf|echo)\s+(['"])<[a-z][a-z0-9]*>\1$/;
 
-// Amend the resource as per fixPath recommendations, incomplete when a placeholder was written
+type FixPath = (string | number)[];
+
+function hasPlaceholder(resource: any, keys: FixPath): boolean {
+  const value: unknown = get(resource, keys);
+  if (typeof value !== 'string') {
+    // A fix may write a whole object or list containing placeholders.
+    return value !== null && typeof value === 'object' && PLACEHOLDER.test(yaml.dump(value));
+  }
+  const field = keys[keys.length - 2];
+  if ((field === 'command' || field === 'args') && PRINTED_TAG.test(value)) {
+    return false;
+  }
+  return PLACEHOLDER.test(value);
+}
+
+// Check only fields written for this resource, after all recommendations have been applied.
 export function fixResource(
   resource: any,
   control: WorkloadConfigurationScan.Control,
   prefix: string
 ): { fixedYAML: string; incomplete: boolean } {
-  let incomplete = false;
-  if (control.rules) {
-    for (const rule of control.rules) {
-      if (!rule.paths) {
+  const written: FixPath[] = [];
+  for (const rule of control.rules ?? []) {
+    for (const { fixPath, fixPathValue } of rule.paths ?? []) {
+      if (!fixPath) {
+        continue; // a failed path has no value to write
+      }
+      const matches = prefix ? fixPath.startsWith(prefix) : !fixPath.startsWith('relatedObjects');
+      if (!matches) {
         continue;
       }
-      for (const rulePath of rule.paths) {
-        let path = rulePath.fixPath; // a failed path has no value to write
-        if (path) {
-          const isRelatedObjectFix = path.startsWith('relatedObjects');
-
-          if ((prefix && path.startsWith(prefix)) || (!prefix && !isRelatedObjectFix)) {
-            path = path.replace(prefix, '');
-            const written = evaluateRule(resource, path, rulePath.fixPathValue);
-            incomplete ||= written && PLACEHOLDER.test(rulePath.fixPathValue);
-          }
-        }
+      const keys = parseFixPath(fixPath.slice(prefix.length));
+      if (keys?.length && evaluateRule(resource, keys, fixPathValue)) {
+        written.push(keys);
       }
     }
   }
 
+  const incomplete = written.some(keys => hasPlaceholder(resource, keys));
   return { fixedYAML: yaml.dump(resource), incomplete };
 }
 
@@ -395,10 +409,10 @@ export function parseFixValue(fixPathValue: string): unknown {
 }
 
 // The keys and indexes of a path such as metadata.labels[a.b/c], undefined when it does not parse
-function parseFixPath(path: string): (string | number)[] | undefined {
+function parseFixPath(path: string): FixPath | undefined {
   // .name, [0], ['key'], ["key"] or [key]
   const step = /(?:^|\.)([^.[\]]+)|\[(\d+)\]|\['([^']+)'\]|\["([^"]+)"\]|\[([^[\]'"]+)\]/y;
-  const keys: (string | number)[] = [];
+  const keys: FixPath = [];
   while (step.lastIndex < path.length) {
     const match = step.exec(path);
     if (!match) {
@@ -412,11 +426,7 @@ function parseFixPath(path: string): (string | number)[] | undefined {
 }
 
 // Returns false when nothing was written
-function evaluateRule(resource: any, path: string, fixPathText: string): boolean {
-  const keys = parseFixPath(path);
-  if (!keys) {
-    return false;
-  }
+function evaluateRule(resource: any, keys: FixPath, fixPathText: string): boolean {
   // these fields only take text
   const isText = ['labels', 'annotations', 'command', 'args'].includes(
     String(keys[keys.length - 2])
@@ -425,12 +435,7 @@ function evaluateRule(resource: any, path: string, fixPathText: string): boolean
 }
 
 // Returns false, and leaves the element as it is, when the path does not fit it
-function setValue(
-  element: any,
-  keys: (string | number)[],
-  value: unknown,
-  list?: string | number
-): boolean {
+function setValue(element: any, keys: FixPath, value: unknown, list?: string | number): boolean {
   const [key, ...rest] = keys;
   if (typeof key === 'number') {
     // a value or a volume can be appended to a list, another object can only start an empty one
