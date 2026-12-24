@@ -110,6 +110,22 @@ function cellOf(image: string, column: string) {
   return within(row).getAllByRole('cell')[headers.findIndex(h => h?.startsWith(column))];
 }
 
+it('distinguishes report evaluation from the latest workload scan for each image', () => {
+  versions.config = {};
+  renderImages([
+    { ...workload('legacy'), scannedAt: T2 },
+    { ...workload('legacy'), name: 'other', scannedAt: T1 },
+    { ...workload('cached', T1), scannedAt: T2 },
+    workload('no-summary-time', T1),
+  ]);
+
+  expect(cellOf('legacy', 'Last evaluated').textContent).toBe('Unknown');
+  expect(cellOf('legacy', 'Last scanned').textContent).toBe(T2);
+  expect(cellOf('cached', 'Last evaluated').textContent).toBe(T1);
+  expect(cellOf('cached', 'Last scanned').textContent).toBe(T2);
+  expect(cellOf('no-summary-time', 'Last scanned').textContent).toBe('Unknown');
+});
+
 it('shows the tag, the newest version and the end of life of each image', async () => {
   versions.lookup.mockImplementation(async (image: string) => {
     if (image === 'quay.io/team/app:v1.0.0') {

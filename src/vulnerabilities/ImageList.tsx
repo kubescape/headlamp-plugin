@@ -5,6 +5,7 @@ import {
   DateLabel,
   Link as HeadlampLink,
   SectionBox,
+  TableColumn,
 } from '@kinvolk/headlamp-plugin/lib/CommonComponents';
 import { Stack } from '@mui/material';
 import { useMemo } from 'react';
@@ -57,7 +58,7 @@ export default function ImageListView(props: Readonly<{ workloadScans: WorkloadS
     return <></>;
   }
 
-  // recent kubevuln versions only record when they scanned the workloads that run an image
+  // A workload scan can reuse a cached report without evaluating the image again.
   const scannedAt = new Map<string, string>();
   for (const workloadScan of workloadScans) {
     if (!workloadScan.imageScan || !workloadScan.scannedAt) continue;
@@ -65,8 +66,7 @@ export default function ImageListView(props: Readonly<{ workloadScans: WorkloadS
     const latest = scannedAt.get(key);
     if (!latest || workloadScan.scannedAt > latest) scannedAt.set(key, workloadScan.scannedAt);
   }
-  const evaluatedAt = (imageScan: ImageScan) =>
-    imageScan.reportCreatedAt ?? scannedAt.get(getImageScanKey(imageScan));
+  const lastScan = (image: ImageScan) => scannedAt.get(getImageScanKey(image));
 
   return (
     <>
@@ -84,6 +84,7 @@ export default function ImageListView(props: Readonly<{ workloadScans: WorkloadS
               'Last evaluated',
               ...Object.keys(severityColors),
               'Total',
+              'Last scanned',
             ],
             rows: () =>
               rows.map(imageScan => {
@@ -107,9 +108,10 @@ export default function ImageListView(props: Readonly<{ workloadScans: WorkloadS
                             : version.line.eolFrom),
                       ]
                     : []),
-                  evaluatedAt(imageScan),
+                  imageScan.reportCreatedAt,
                   ...countImageScans(imageScan),
                   imageScan.matches.length,
+                  lastScan(imageScan),
                 ];
               }),
           }}
@@ -182,17 +184,8 @@ export default function ImageListView(props: Readonly<{ workloadScans: WorkloadS
               ),
               gridTemplate: 'auto',
             },
-            {
-              id: 'Last evaluated',
-              header: 'Last evaluated',
-              accessorFn: evaluatedAt,
-              sortingFn: 'basic',
-              sortUndefined: 'last',
-              sortDescFirst: false,
-              Cell: ({ cell }: any) =>
-                cell.getValue() ? <DateLabel date={cell.getValue()} /> : 'Unknown',
-              gridTemplate: 'auto',
-            },
+            dateColumn('Last evaluated', image => image.reportCreatedAt),
+            ...(scannedAt.size ? [dateColumn('Last scanned', lastScan)] : []),
             {
               header: 'Scan record created',
               accessorFn: (imageScan: ImageScan) => (
@@ -239,6 +232,22 @@ export default function ImageListView(props: Readonly<{ workloadScans: WorkloadS
       </SectionBox>
     </>
   );
+}
+
+function dateColumn(
+  header: string,
+  accessorFn: (image: ImageRow) => string | undefined
+): TableColumn<ImageRow> {
+  return {
+    id: header,
+    header,
+    accessorFn,
+    sortingFn: 'basic',
+    sortUndefined: 'last',
+    sortDescFirst: false,
+    Cell: ({ cell }) => (cell.getValue() ? <DateLabel date={cell.getValue()} /> : 'Unknown'),
+    gridTemplate: 'auto',
+  };
 }
 
 function resultStack(imageScan: ImageScan) {

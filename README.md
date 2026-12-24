@@ -32,7 +32,11 @@ The plugin has been tested with current versions of Headlamp (browser and deskto
 - eBPF-based runtime threat detection
 - Custom frameworks and exceptions
 
-Vulnerability image lists and detail pages show **Last evaluated** from the report's `spec.metadata.report.createdAt`. Workload details show image and relevant-findings evaluation times separately. These dates require a vulnerability producer that populates the field; legacy reports show **Unknown**. **Scan record created** remains the Kubernetes object's creation date and does not indicate a rescan.
+A vulnerability scan can reuse a cached report. The plugin distinguishes three events.
+
+- **Last evaluated** is when kubevuln generated the report (`spec.metadata.report.createdAt`). Workload details show separate times for image and relevant findings. If the time is missing, the image list shows **Unknown** and the CSV field is empty.
+- **Last scanned** is the latest scan start across workloads running the image (`kubescape.io/timestamp` on each workload summary).
+- **Scan record created** is when Kubernetes created the object. It stays the same across rescans.
 
 The queries to the Kubescape database use Headlamps feature `Allowed namespaces`, supporting multi tenant clusters. Configuration of this setting is done per user in Settings/Cluster.
 

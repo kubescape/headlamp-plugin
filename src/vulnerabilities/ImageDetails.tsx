@@ -42,6 +42,8 @@ export default function ImageVulnerabilityDetails() {
   const cluster = getCluster() ?? '';
   vulnerabilityManifestClass.useApiGet(setManifestVulnerability, name, namespace, undefined, {
     cluster: cluster || undefined,
+    // A metadata-only watch event would replace the report and its findings from the initial GET.
+    queryParams: { resourceVersion: 'fullSpec' },
   });
 
   // the workloads that run the image, whose summaries carry its image-id label
@@ -92,7 +94,7 @@ export default function ImageVulnerabilityDetails() {
 
   if (manifestVulnerability) {
     const evaluatedAt = getVulnerabilityReportCreatedAt(manifestVulnerability.jsonData);
-    // recent kubevuln versions only record when they scanned, on the summaries of the workloads
+    // Legacy reports may only have a scan time on their workload summaries.
     const scannedAt = latestScan(workloads ?? []);
     return (
       <>
