@@ -1034,9 +1034,13 @@ it.each(['summary', 'image', 'relevant'])(
         screen.queryByRole('button', { name: /Accept the risk|Create Vulnerability Exception/ })
       ).toBeNull();
       status = 'recovered';
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(5000);
-      });
+      if (failed === 'image') {
+        await notifyScan({ name: 'new-image', namespace: 'reports' }, 'ADDED');
+      } else {
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(5000);
+        });
+      }
       expect(screen.queryByRole('alert')).toBeNull();
       expect(valueFor('Workload').textContent).toBe('changed');
       expect(valueFor('Image last evaluated').textContent).toBe(T2);

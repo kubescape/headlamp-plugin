@@ -247,3 +247,32 @@ it('binds control actions to the control and resets the draft when the workload 
   fireEvent.click(screen.getByRole('button', { name: 'Create Security Exception' }));
   expect(screen.getByText('Exception for C-0002 on replacement')).toBeTruthy();
 });
+
+it('rechecks exceptions when a failed control is reported by an external rescan', async () => {
+  const cached = scan('shop', 'web');
+  Object.assign(cached.metadata, { cluster: 'cluster-a' });
+  Object.assign(cached.spec.controls['C-0001'], { exceptedByPolicy: true });
+  configurationScanContext.workloadScans = [cached as any];
+  let active = true;
+  mocks.request.mockImplementation(async (url: string) => {
+    if (active && url === '/apis/kubescape.io/v1beta1/securityexceptions') {
+      return {
+        items: [
+          {
+            kind: 'SecurityException',
+            metadata: { name: 'exclude-web', namespace: 'shop' },
+            spec: { posture: [{ controlID: 'C-0001' }] },
+          },
+        ],
+      };
+    }
+    return { items: [] };
+  });
+  mocks.fetchObject.mockImplementation(async () => scan('shop', 'web'));
+  render(<WorkloadDetails />);
+  expect(await screen.findByText(/Failed 0, Passed 0, Skipped 0, Excluded 1/)).toBeTruthy();
+  active = false;
+  const [, notify] = mocks.stream.mock.calls[0];
+  await act(async () => notify({ type: 'MODIFIED', object: { metadata: cached.metadata } }));
+  expect(screen.getByText(/Failed 1, Passed 0, Skipped 0, Excluded 0/)).toBeTruthy();
+});

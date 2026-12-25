@@ -9,7 +9,10 @@ import {
   SecurityException,
   SecurityExceptionMatchSpec,
 } from '../softwarecomposition/SecurityException';
+import type { WorkloadConfigurationScan } from '../softwarecomposition/WorkloadConfigurationScan';
 import { WorkloadConfigurationScanSummary } from '../softwarecomposition/WorkloadConfigurationScanSummary';
+
+export type ConfigurationScan = WorkloadConfigurationScan | WorkloadConfigurationScanSummary;
 
 type AnySecurityException = SecurityException | ClusterSecurityException;
 type LabelSelector = NonNullable<SecurityExceptionMatchSpec['objectSelector']>;
@@ -37,7 +40,7 @@ function workloadKey(kind: string, namespace: string, name: string) {
   return `${kind.toLowerCase()}/${namespace}/${name}`;
 }
 
-function scanWorkloadLabels(w: WorkloadConfigurationScanSummary) {
+function scanWorkloadLabels(w: ConfigurationScan) {
   return {
     workloadKind: w.metadata.labels['kubescape.io/workload-kind'] ?? '',
     workloadName: w.metadata.labels['kubescape.io/workload-name'] ?? '',
@@ -112,7 +115,7 @@ async function fetchObjectSelectorMatches(
  */
 export async function fetchSecurityExceptions(
   cluster?: string,
-  workloadScans: WorkloadConfigurationScanSummary[] = [],
+  workloadScans: ConfigurationScan[] = [],
   kinds: string[] = []
 ): Promise<SecurityExceptionData> {
   const opts = cluster ? { cluster } : {};
@@ -217,7 +220,7 @@ export function matchesWorkload(
 
 // TEMPORARY: Apply SecurityException posture entries to workload scan summaries.
 export function applySecurityExceptionsToWorkloadScans(
-  workloadScans: WorkloadConfigurationScanSummary[],
+  workloadScans: ConfigurationScan[],
   exceptions: SecurityExceptionData
 ) {
   const allExceptions: AnySecurityException[] = [...exceptions.namespaced, ...exceptions.cluster];
@@ -262,7 +265,7 @@ export function applySecurityExceptionsToWorkloadScans(
  * Marks the controls that the scanner passed because of a SecurityException, for clusters where
  * the scanners apply the exceptions. A resource counts as excluded when all its controls are.
  */
-export function markScannerExceptions(workloadScans: WorkloadConfigurationScanSummary[]) {
+export function markScannerExceptions(workloadScans: ConfigurationScan[]) {
   for (const w of workloadScans) {
     const controls = Object.values(w.spec.controls);
     for (const control of controls) {

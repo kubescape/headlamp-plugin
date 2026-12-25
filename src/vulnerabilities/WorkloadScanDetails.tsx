@@ -60,7 +60,9 @@ function VulnerabilityDetails({
   cluster,
 }: Readonly<{ name: string; namespace: string; cluster?: string }>) {
   const [reports, setReports] = useState<WorkloadReports>();
-  const { summary, all, relevant, fallbackNamespace } = reports ?? {};
+  const { summary, all, relevant } = reports ?? {};
+  // Keep watching the latest references even when an older set is still displayed.
+  const [latest, setLatest] = useState<WorkloadReports>();
   const [scanStarted, setScanStarted] = useState(false);
   const [reloadKey, reload] = useReducer((n: number) => n + 1, 0);
   const [error, setError] = useState('');
@@ -68,12 +70,12 @@ function VulnerabilityDetails({
   useScanWatch(
     cluster,
     'vulnerabilitymanifestsummaries',
-    summary?.metadata ?? { name, namespace },
+    latest?.summary.metadata ?? { name, namespace },
     reload
   );
-  const refs = summary?.spec.vulnerabilitiesRef;
-  useReportWatch(cluster, all, refs?.all, fallbackNamespace, reload);
-  useReportWatch(cluster, relevant, refs?.relevant, fallbackNamespace, reload);
+  const refs = latest?.summary.spec.vulnerabilitiesRef;
+  useReportWatch(cluster, latest?.all, refs?.all, latest?.fallbackNamespace, reload);
+  useReportWatch(cluster, latest?.relevant, refs?.relevant, latest?.fallbackNamespace, reload);
 
   useEffect(() => {
     let cancelled = false;
@@ -82,6 +84,7 @@ function VulnerabilityDetails({
       try {
         const result = await fetchVulnerabilityManifest(name, namespace, cluster);
         if (cancelled) return;
+        setLatest(result);
         if (!result.failed) {
           setReports(result);
           setError('');
@@ -93,6 +96,7 @@ function VulnerabilityDetails({
       } catch (error: any) {
         if (cancelled) return;
         if (error?.status === 404) {
+          setLatest(undefined);
           setReports(undefined);
           setError('Vulnerability summary not found.');
           return;

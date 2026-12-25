@@ -19,7 +19,7 @@ import { RoutingName } from '../index';
 import { fetchObject, workloadConfigurationScanClass } from '../model';
 import { useRegoData } from '../rego';
 import { WorkloadConfigurationScan } from '../softwarecomposition/WorkloadConfigurationScan';
-import { configurationScanContext } from './Compliance';
+import { applyClusterExceptions } from './Compliance';
 
 export default function KubescapeWorkloadConfigurationScanDetails() {
   const [name, namespace, cluster] = getURLSegments(-1, -2, -3);
@@ -54,24 +54,11 @@ function ConfigurationDetails({
   useEffect(() => {
     let cancelled = false;
     fetchObject(name, namespace, cluster, workloadConfigurationScanClass)
-      .then((result: WorkloadConfigurationScan) => {
+      .then(async (result: WorkloadConfigurationScan) => {
         if (result && !cancelled) {
           result.metadata.cluster = cluster;
-          const workloadConfigurationScanSummary = configurationScanContext.workloadScans.find(
-            w =>
-              w.metadata.name === result.metadata.name &&
-              w.metadata.namespace === result.metadata.namespace &&
-              w.metadata.cluster === cluster
-          );
-
-          if (workloadConfigurationScanSummary) {
-            result.exceptedByPolicy = workloadConfigurationScanSummary.exceptedByPolicy;
-            Object.values(result.spec.controls).forEach(control => {
-              control.exceptedByPolicy = Object.values(
-                workloadConfigurationScanSummary.spec.controls
-              ).some(scan => scan.controlID === control.controlID && scan.exceptedByPolicy);
-            });
-          }
+          await applyClusterExceptions(cluster, [result]);
+          if (cancelled) return;
           setError('');
           setConfigurationScan(result);
         }

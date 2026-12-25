@@ -28,6 +28,7 @@ import { StatusLabel, StatusLabelProps } from '../common/StatusLabel';
 import Table from '../common/Table';
 import {
   applySecurityExceptionsToWorkloadScans,
+  type ConfigurationScan,
   countExcludedControls,
   countExcludedResources,
   countExcludedWorkloadsForControl,
@@ -530,18 +531,22 @@ async function applySecurityExceptions(clusters: string[]) {
       const clusterScans = configurationScanContext.workloadScans.filter(
         scan => scan.metadata.cluster === cluster
       );
-      if (scannersApplyExceptions(await readClusterSetup(cluster))) {
-        markScannerExceptions(clusterScans);
-        return;
-      }
-      const exceptions = await fetchSecurityExceptions(cluster, clusterScans).catch(() => ({
-        namespaced: [],
-        cluster: [],
-        namespaceLabelsByName: new Map(),
-      }));
-      applySecurityExceptionsToWorkloadScans(clusterScans, exceptions);
+      await applyClusterExceptions(cluster, clusterScans);
     })
   );
+}
+
+export async function applyClusterExceptions(cluster: string, scans: ConfigurationScan[]) {
+  if (scannersApplyExceptions(await readClusterSetup(cluster))) {
+    markScannerExceptions(scans);
+    return;
+  }
+  const exceptions = await fetchSecurityExceptions(cluster, scans).catch(() => ({
+    namespaced: [],
+    cluster: [],
+    namespaceLabelsByName: new Map(),
+  }));
+  applySecurityExceptionsToWorkloadScans(scans, exceptions);
 }
 
 function initQueryTasks(
