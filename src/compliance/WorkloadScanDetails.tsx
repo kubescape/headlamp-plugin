@@ -7,7 +7,7 @@ import {
   NameValueTable,
   SectionBox,
 } from '@kinvolk/headlamp-plugin/lib/CommonComponents';
-import { IconButton, Link, Tooltip } from '@mui/material';
+import { Alert, Button, IconButton, Link, Tooltip } from '@mui/material';
 import { useEffect, useReducer, useState } from 'react';
 import { createExceptionCheck, PermittedIconButton } from '../common/permissions';
 import { StatusLabel, StatusLabelProps } from '../common/StatusLabel';
@@ -43,7 +43,13 @@ function ConfigurationDetails({
     null
   );
 
-  useScanWatch(cluster, 'workloadconfigurationscans', configurationScan?.metadata, reload);
+  const [error, setError] = useState('');
+  useScanWatch(
+    cluster,
+    'workloadconfigurationscans',
+    configurationScan?.metadata ?? { name, namespace },
+    reload
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -66,17 +72,35 @@ function ConfigurationDetails({
               ).some(scan => scan.controlID === control.controlID && scan.exceptedByPolicy);
             });
           }
+          setError('');
           setConfigurationScan(result);
         }
       })
-      .catch(error => console.error(error));
+      .catch(error => {
+        if (cancelled) return;
+        setConfigurationScan(null);
+        if (error?.status === 404) {
+          setError('Configuration scan not found.');
+        } else {
+          console.error(error);
+          setError('Could not load the configuration scan.');
+        }
+      });
     return () => {
       cancelled = true;
     };
   }, [cluster, namespace, name, reloadKey]);
   if (!configurationScan) {
-    return <></>;
+    return error ? (
+      <Alert severity="warning" action={<Button onClick={reload}>Retry</Button>}>
+        {error}
+      </Alert>
+    ) : null;
   }
+  const { labels } = configurationScan.metadata;
+  const workloadName = labels['kubescape.io/workload-name'];
+  const workloadNamespace = labels['kubescape.io/workload-namespace'];
+  const workloadKind = labels['kubescape.io/workload-kind'];
 
   return (
     <>
@@ -85,11 +109,11 @@ function ConfigurationDetails({
           rows={[
             {
               name: 'Name',
-              value: configurationScan.metadata.labels['kubescape.io/workload-name'],
+              value: workloadName,
             },
             {
               name: 'Namespace',
-              value: configurationScan.metadata.labels['kubescape.io/workload-namespace'],
+              value: workloadNamespace,
             },
             {
               name: 'Cluster',
@@ -97,7 +121,7 @@ function ConfigurationDetails({
             },
             {
               name: 'Kind',
-              value: configurationScan.metadata.labels['kubescape.io/workload-kind'],
+              value: workloadKind,
             },
             {
               name: 'Last scan',
@@ -111,7 +135,10 @@ function ConfigurationDetails({
         />
       </SectionBox>
 
-      <Controls workloadConfigurationScan={configurationScan} />
+      <Controls
+        key={JSON.stringify([workloadKind, workloadNamespace, workloadName])}
+        workloadConfigurationScan={configurationScan}
+      />
     </>
   );
 }
@@ -132,6 +159,7 @@ function Controls(props: Readonly<{ workloadConfigurationScan: WorkloadConfigura
     <SectionBox title="Controls">
       <HeadlampTable
         data={Object.values(workloadConfigurationScan.spec.controls)}
+        getRowId={control => control.controlID}
         columns={[
           {
             id: 'Status',

@@ -10,7 +10,7 @@ import {
   ShowHideLabel,
 } from '@kinvolk/headlamp-plugin/lib/CommonComponents';
 import { getCluster } from '@kinvolk/headlamp-plugin/lib/Utils';
-import { Button, Chip, FormControlLabel, Link, Stack, Switch } from '@mui/material';
+import { Alert, Button, Chip, FormControlLabel, Link, Stack, Switch } from '@mui/material';
 import { ReactNode, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { vulnerabilityScanCommand } from '../common/operatorCommands';
 import { createExceptionCheck, Permitted, PermittedIconButton } from '../common/permissions';
@@ -60,63 +60,109 @@ function VulnerabilityDetails({
   cluster,
 }: Readonly<{ name: string; namespace: string; cluster?: string }>) {
   const [reports, setReports] = useState<WorkloadReports>();
-  const [summary, manifestAll, manifestRelevant] = reports ?? [null, null, null];
+  const { summary, all, relevant, fallbackNamespace } = reports ?? {};
   const [scanStarted, setScanStarted] = useState(false);
   const [reloadKey, reload] = useReducer((n: number) => n + 1, 0);
+  const [error, setError] = useState('');
 
-  useScanWatch(cluster, 'vulnerabilitymanifestsummaries', summary?.metadata, reload);
-  // A report can change under the same name without the summary changing.
-  const refs = summary?.spec.vulnerabilitiesRef;
-  useScanWatch(cluster, 'vulnerabilitymanifests', reportTarget(manifestAll, refs?.all), reload);
   useScanWatch(
     cluster,
-    'vulnerabilitymanifests',
-    reportTarget(manifestRelevant, refs?.relevant),
+    'vulnerabilitymanifestsummaries',
+    summary?.metadata ?? { name, namespace },
     reload
   );
+  const refs = summary?.spec.vulnerabilitiesRef;
+  useReportWatch(cluster, all, refs?.all, fallbackNamespace, reload);
+  useReportWatch(cluster, relevant, refs?.relevant, fallbackNamespace, reload);
 
   useEffect(() => {
     let cancelled = false;
-    fetchVulnerabilityManifest(name, namespace, cluster)
-      .then(result => {
-        if (!cancelled) setReports(result);
-      })
-      .catch(error => console.error(error));
+    let timer: ReturnType<typeof setTimeout>;
+    async function read(retry: boolean) {
+      try {
+        const result = await fetchVulnerabilityManifest(name, namespace, cluster);
+        if (cancelled) return;
+        if (!result.failed) {
+          setReports(result);
+          setError('');
+          return;
+        }
+        // On first load show the available reports. On refresh keep the entire
+        // previous set so a changed summary never gets an older report.
+        setReports(previous => (previous && !previous.failed ? previous : result));
+      } catch (error: any) {
+        if (cancelled) return;
+        if (error?.status === 404) {
+          setReports(undefined);
+          setError('Vulnerability summary not found.');
+          return;
+        }
+        console.error(error);
+      }
+      setError(
+        'Could not refresh all vulnerability reports. Results may be incomplete or out of date.'
+      );
+      if (retry) timer = setTimeout(() => read(false), 5000);
+    }
+    read(true);
     return () => {
       cancelled = true;
+      clearTimeout(timer);
     };
   }, [name, namespace, cluster, reloadKey]);
 
   const wlid = summary?.metadata.annotations?.['kubescape.io/wlid'];
 
+  const workload = useMemo<ScannedWorkload | undefined>(
+    () =>
+      summary && {
+        kind: summary.metadata.labels['kubescape.io/workload-kind'],
+        name: summary.metadata.labels['kubescape.io/workload-name'],
+        namespace: summary.metadata.labels['kubescape.io/workload-namespace'],
+        image: summary.metadata.annotations['kubescape.io/image-tag'],
+      },
+    [summary]
+  );
   return (
-    summary && (
-      <WorkloadVulnerabilities
-        summary={summary}
-        manifestAll={manifestAll}
-        manifestRelevant={manifestRelevant}
-        cluster={cluster}
-        scanActions={
-          wlid &&
-          cluster && (
-            <>
-              <ScanNowButton
-                clusters={[cluster]}
-                command={scanCluster => vulnerabilityScanCommand(wlid, scanCluster)}
-                label="Rescan"
-                tooltip="Ask Kubescape to scan the images of this workload for vulnerabilities now"
-                onStarted={() => setScanStarted(true)}
-              />
-              {scanStarted && (
-                <Button variant="outlined" size="small" onClick={reload}>
-                  Reload results
-                </Button>
-              )}
-            </>
-          )
-        }
-      />
-    )
+    <>
+      {error && (
+        <Alert severity="warning" action={<Button onClick={reload}>Retry</Button>}>
+          {error}
+        </Alert>
+      )}
+      {summary && workload && (
+        // Close exception drafts and clear row selections if their scope changes
+        // or the report can no longer be used for decisions.
+        <WorkloadVulnerabilities
+          key={JSON.stringify([workload, !!error])}
+          workload={workload}
+          readOnly={!!error}
+          summary={summary}
+          manifestAll={all ?? null}
+          manifestRelevant={relevant ?? null}
+          cluster={cluster}
+          scanActions={
+            wlid &&
+            cluster && (
+              <>
+                <ScanNowButton
+                  clusters={[cluster]}
+                  command={scanCluster => vulnerabilityScanCommand(wlid, scanCluster)}
+                  label="Rescan"
+                  tooltip="Ask Kubescape to scan the images of this workload for vulnerabilities now"
+                  onStarted={() => setScanStarted(true)}
+                />
+                {scanStarted && (
+                  <Button variant="outlined" size="small" onClick={reload}>
+                    Reload results
+                  </Button>
+                )}
+              </>
+            )
+          }
+        />
+      )}
+    </>
   );
 }
 
@@ -126,25 +172,20 @@ type Finding = VulnerabilityManifest.Match & { exception?: CveException; hidden?
 function WorkloadVulnerabilities(
   props: Readonly<{
     summary: VulnerabilityManifestSummary;
+    workload: ScannedWorkload;
     manifestAll: VulnerabilityManifest | null;
     manifestRelevant: VulnerabilityManifest | null;
     cluster?: string;
     scanActions: ReactNode;
+    readOnly: boolean;
   }>
 ) {
-  const { summary, manifestAll, manifestRelevant, cluster, scanActions } = props;
-  const workload = useMemo<ScannedWorkload>(
-    () => ({
-      kind: summary.metadata.labels['kubescape.io/workload-kind'],
-      name: summary.metadata.labels['kubescape.io/workload-name'],
-      namespace: summary.metadata.labels['kubescape.io/workload-namespace'],
-      image: summary.metadata.annotations['kubescape.io/image-tag'],
-    }),
-    [summary]
-  );
+  const { summary, workload, manifestAll, manifestRelevant, cluster, scanActions, readOnly } =
+    props;
   const { exceptions, reload } = useSecurityExceptions([cluster ?? ''], [workload.kind]);
   const exceptionData = exceptions.get(cluster ?? '');
-  const [accepting, setAccepting] = useState(false);
+  // Keep a draft bound to the CVEs selected when the dialog was opened.
+  const [acceptedCves, setAcceptedCves] = useState<string[] | null>(null);
   const versionSettings = useImageVersionSettings();
   const imageVersion = useImageVersion(
     workload.image,
@@ -207,7 +248,7 @@ function WorkloadVulnerabilities(
   return (
     <>
       <SectionBox title="Vulnerabilities" backLink>
-        {(scanActions || openCves.length > 0) && (
+        {!readOnly && (scanActions || openCves.length > 0) && (
           <Stack direction="row" spacing={1} sx={{ mb: 1 }}>
             {scanActions}
             {openCves.length > 0 && (
@@ -215,7 +256,7 @@ function WorkloadVulnerabilities(
                 cveIds={openCves}
                 namespace={workload.namespace}
                 cluster={cluster}
-                onClick={() => setAccepting(true)}
+                onClick={() => setAcceptedCves(openCves)}
               />
             )}
           </Stack>
@@ -278,6 +319,7 @@ function WorkloadVulnerabilities(
 
         {manifestAll && (
           <Matches
+            readOnly={readOnly}
             findings={findings}
             relevant={manifestRelevant}
             workloadName={workload.name}
@@ -290,16 +332,16 @@ function WorkloadVulnerabilities(
         )}
       </SectionBox>
 
-      {accepting && (
+      {acceptedCves && (
         <GuidedVulnerabilityExceptionForm
           acceptRisk
-          cveIds={openCves}
+          cveIds={acceptedCves}
           imageRef={workload.image}
           workloadName={workload.name}
           workloadNamespace={workload.namespace}
           workloadKind={workload.kind}
           cluster={cluster}
-          onClose={() => setAccepting(false)}
+          onClose={() => setAcceptedCves(null)}
           onCreated={reload}
         />
       )}
@@ -319,6 +361,7 @@ function findingId(finding: Finding) {
 function Matches(
   props: Readonly<{
     findings: Finding[];
+    readOnly: boolean;
     relevant: VulnerabilityManifest | null;
     workloadName: string;
     workloadNamespace: string;
@@ -330,6 +373,7 @@ function Matches(
 ) {
   const {
     findings,
+    readOnly,
     relevant,
     workloadName,
     workloadNamespace,
@@ -495,17 +539,18 @@ function Matches(
           },
           {
             header: '',
-            accessorFn: () => '',
+            accessorFn: (finding: Finding) => finding.vulnerability.id,
             // rendered for the rows on the page only
-            Cell: ({ row }: any) => (
-              <PermittedIconButton
-                check={createExceptionCheck(workloadNamespace)}
-                title="Create Vulnerability Exception"
-                onClick={() => setSelectedCve(row.original.vulnerability.id)}
-              >
-                <Icon icon="mdi:shield-plus-outline" />
-              </PermittedIconButton>
-            ),
+            Cell: ({ row }: any) =>
+              !readOnly && (
+                <PermittedIconButton
+                  check={createExceptionCheck(workloadNamespace)}
+                  title="Create Vulnerability Exception"
+                  onClick={() => setSelectedCve(row.original.vulnerability.id)}
+                >
+                  <Icon icon="mdi:shield-plus-outline" />
+                </PermittedIconButton>
+              ),
             gridTemplate: 'min-content',
           },
         ]}
@@ -517,7 +562,7 @@ function Matches(
             },
           ],
         }}
-        enableRowSelection
+        enableRowSelection={!readOnly}
         getRowId={findingId}
         renderRowSelectionToolbar={({ table }) => {
           const selected = [
@@ -575,20 +620,33 @@ function Matches(
   );
 }
 
-type WorkloadReports = [
-  VulnerabilityManifestSummary,
-  VulnerabilityManifest | null,
-  VulnerabilityManifest | null
-];
+type WorkloadReports = {
+  summary: VulnerabilityManifestSummary;
+  all: VulnerabilityManifest | null;
+  relevant: VulnerabilityManifest | null;
+  fallbackNamespace?: string;
+  failed: boolean;
+};
 
-// Watch the resolved namespace, including the operator namespace fallback.
-// If the summary arrived before the report, listen for its creation.
-function reportTarget(
-  report: VulnerabilityManifest | null,
-  ref?: { name: string; namespace?: string }
+type ReportRef = { name: string; namespace?: string };
+
+// A report can change without its summary changing. While it is pending,
+// listen in both namespaces the reader tried. Once found, follow its metadata.
+function useReportWatch(
+  cluster: string | undefined,
+  report: VulnerabilityManifest | null | undefined,
+  ref: ReportRef | undefined,
+  fallbackNamespace: string | undefined,
+  reload: () => void
 ) {
-  if (report) return report.metadata;
-  if (ref?.name) return { name: ref.name, namespace: getManifestNamespace(ref) };
+  const pending =
+    !report && ref?.name ? { name: ref.name, namespace: getManifestNamespace(ref) } : undefined;
+  const fallback =
+    pending && fallbackNamespace && fallbackNamespace !== pending.namespace
+      ? { name: pending.name, namespace: fallbackNamespace }
+      : undefined;
+  useScanWatch(cluster, 'vulnerabilitymanifests', report?.metadata ?? pending, reload);
+  useScanWatch(cluster, 'vulnerabilitymanifests', fallback, reload);
 }
 
 // Full reports carry evaluation times; the summary only supplies their references.
@@ -601,39 +659,40 @@ export async function fetchVulnerabilityManifest(
     `/apis/spdx.softwarecomposition.kubescape.io/v1beta1/namespaces/${namespace}/vulnerabilitymanifestsummaries/${name}`,
     { cluster }
   );
+  let fallbackNamespace: string | undefined;
+  let failed = false;
 
-  async function getManifest(reference?: {
-    name?: string;
-    namespace?: string;
-  }): Promise<VulnerabilityManifest | null> {
+  async function getManifest(reference?: ReportRef): Promise<VulnerabilityManifest | null> {
     if (!reference?.name) return null;
     const read = (namespace: string) =>
       request(
         `/apis/spdx.softwarecomposition.kubescape.io/v1beta1/namespaces/${namespace}/vulnerabilitymanifests/${reference.name}`,
         { cluster }
-      );
+      ).catch(error => {
+        if (error?.status === 404) return null;
+        throw error;
+      });
     const referenced = getManifestNamespace(reference);
     try {
-      return await read(referenced);
-    } catch (error: any) {
-      // the storage may keep the report in the operator namespace instead of the referenced one
-      if (error?.status === 404) {
-        const { kubeScapeNamespace } = await getKubescapeNamespace(cluster ?? getCluster());
-        if (kubeScapeNamespace && kubeScapeNamespace !== referenced) {
-          try {
-            return await read(kubeScapeNamespace);
-          } catch (fallbackError) {
-            console.error(fallbackError);
-            return null;
-          }
-        }
+      const report = await read(referenced);
+      if (report) return report;
+      // The storage may keep the report in the operator namespace.
+      if (!fallbackNamespace) {
+        const { kubeScapeNamespace, error } = await getKubescapeNamespace(cluster ?? getCluster());
+        if (error) throw new Error(error);
+        fallbackNamespace = kubeScapeNamespace;
       }
+      if (fallbackNamespace && fallbackNamespace !== referenced) {
+        return await read(fallbackNamespace);
+      }
+    } catch (error) {
+      failed = true;
       console.error(error);
-      return null;
     }
+    return null;
   }
 
   const all = await getManifest(summary.spec.vulnerabilitiesRef?.all);
   const relevant = await getManifest(summary.spec.vulnerabilitiesRef?.relevant);
-  return [summary, all, relevant];
+  return { summary, all, relevant, fallbackNamespace, failed };
 }

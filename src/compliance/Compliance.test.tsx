@@ -27,7 +27,11 @@ vi.mock('@kinvolk/headlamp-plugin/lib/ApiProxy', () => ({
 }));
 vi.mock('../common/url', () => ({ getURLSegments: () => ['deployment-web', 'shop', 'cluster-a'] }));
 vi.mock('../exceptions/GuidedComplianceExceptionForm', () => ({
-  GuidedComplianceExceptionForm: () => null,
+  GuidedComplianceExceptionForm: ({ controlID, workloadName }: any) => (
+    <div>
+      Exception for {controlID} on {workloadName}
+    </div>
+  ),
 }));
 vi.mock('../common/clusterContext', () => ({
   getAllowedNamespaces: () => [],
@@ -36,7 +40,12 @@ vi.mock('../common/clusterContext', () => ({
 vi.mock('@kinvolk/headlamp-plugin/lib/CommonComponents', () => ({
   Link: () => null,
   SectionBox: ({ children }: { children: ReactNode }) => <section>{children}</section>,
-  Table: () => null,
+  Table: ({ data, columns, getRowId }: any) =>
+    data.map((control: any, index: number) => (
+      <div key={getRowId?.(control) ?? index} data-testid={getRowId?.(control)}>
+        {columns.at(-1).accessorFn(control)}
+      </div>
+    )),
   NameValueTable: ({ rows }: any) => rows.map((row: any) => <div key={row.name}>{row.value}</div>),
   Tabs: () => null,
 }));
@@ -79,6 +88,7 @@ function scan(namespace: string, name: string) {
       controls: {
         'C-0001': {
           controlID: 'C-0001',
+          rules: [],
           severity: { scoreFactor: 7, severity: 'High' },
           status: { status: 'failed' },
         },
@@ -90,7 +100,11 @@ function scan(namespace: string, name: string) {
 
 afterEach(cleanup);
 // each test installs Kubescape with other capabilities
-beforeEach(clearClusterSetups);
+beforeEach(() => {
+  clearClusterSetups();
+  mocks.fetchObject.mockReset();
+  mocks.stream.mockReset().mockReturnValue({ cancel: vi.fn() });
+});
 
 it('shows and applies exceptions to the scans read with "More scans"', async () => {
   let resolveFirstPage: (page: unknown) => void = () => {};
@@ -192,4 +206,44 @@ it('refreshes the open configuration report and its counts after an external sca
   expect(screen.getByText('2026-12-24T04:34:08Z')).toBeTruthy();
   view.unmount();
   expect(cancel).toHaveBeenCalledTimes(1);
+});
+
+it('watches a missing configuration scan through creation, deletion and recreation', async () => {
+  const report = scan('shop', 'web');
+  const missing = { status: 404 };
+  mocks.fetchObject
+    .mockRejectedValueOnce(missing)
+    .mockResolvedValueOnce(report)
+    .mockRejectedValueOnce(missing)
+    .mockResolvedValueOnce(report);
+  render(<WorkloadDetails />);
+  expect((await screen.findByRole('alert')).textContent).toMatch(/not found/i);
+  const [, notify] = mocks.stream.mock.calls[0];
+  const event = (type: string) =>
+    act(async () => notify({ type, object: { metadata: report.metadata } }));
+  await event('ADDED');
+  expect(screen.getByText(/Failed 1/)).toBeTruthy();
+  await event('DELETED');
+  expect(screen.queryByText(/Failed 1/)).toBeNull();
+  expect(screen.getByRole('alert').textContent).toMatch(/not found/i);
+  await event('ADDED');
+  expect(screen.getByText(/Failed 1/)).toBeTruthy();
+  expect(screen.queryByRole('alert')).toBeNull();
+});
+
+it('binds control actions to the control and resets the draft when the workload changes', async () => {
+  const report = scan('shop', 'web');
+  const changed = scan('shop', 'web');
+  changed.spec.controls['C-0001'].controlID = 'C-0002';
+  changed.metadata.labels['kubescape.io/workload-name'] = 'replacement';
+  mocks.fetchObject.mockResolvedValueOnce(report).mockResolvedValueOnce(changed);
+  render(<WorkloadDetails />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Create Security Exception' }));
+  expect(screen.getByText('Exception for C-0001 on web')).toBeTruthy();
+  const [, notify] = mocks.stream.mock.calls[0];
+  await act(async () => notify({ type: 'MODIFIED', object: { metadata: changed.metadata } }));
+  expect(screen.queryByText(/Exception for/)).toBeNull();
+  expect(screen.getByTestId('C-0002')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Create Security Exception' }));
+  expect(screen.getByText('Exception for C-0002 on replacement')).toBeTruthy();
 });
