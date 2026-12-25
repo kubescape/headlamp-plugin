@@ -217,6 +217,52 @@ it.each([
 });
 
 it.each([
+  ['>', false],
+  ['<owner>', true],
+] as const)(
+  'checks final annotation values separately when right is %s',
+  async (right, disabled) => {
+    otherPaths = [
+      { fixPath: 'metadata.annotations', fixPathValue: "{left: '<'}", failedPath: '' },
+      { fixPath: 'metadata.annotations[right]', fixPathValue: right, failedPath: '' },
+    ];
+    render(<KubescapeWorkloadConfigurationScanFixes />);
+
+    expect(await checkedApplyButton()).toHaveProperty('disabled', disabled);
+    fireEvent.click(screen.getByRole('button', { name: 'Download fixed YAML' }));
+    expect(yaml.load(mocks.saveToFile.mock.calls[0][0])).toMatchObject({
+      metadata: { annotations: { left: '<', right } },
+    });
+  }
+);
+
+it.each([
+  ["['<', '>']", false],
+  ["['ok', '<owner>']", true],
+  [`['echo "<ready>"']`, false],
+] as const)('checks each value in a nested list %s', (values, incomplete) => {
+  const path = {
+    fixPath: 'spec',
+    fixPathValue: `{containers: [{args: ${values}}]}`,
+    failedPath: '',
+  };
+  const control: any = { rules: [{ paths: [path] }] };
+  expect(fixResource({}, control, '').incomplete).toBe(incomplete);
+});
+
+it.each([
+  ['{labels: {YOUR_LABEL: app}}', true],
+  ["{labels: {'<owner>': app}}", true],
+  ["{labels: {'<': '>'}}", false],
+  [`{args: &shared ['echo "<ready>"'], other: *shared}`, true],
+  ['&shared {other: *shared}', false],
+] as const)('checks mapping keys and YAML aliases in %s', (fixPathValue, incomplete) => {
+  const path = { fixPath: 'spec', fixPathValue, failedPath: '' };
+  const control: any = { rules: [{ paths: [path] }] };
+  expect(fixResource({}, control, '').incomplete).toBe(incomplete);
+});
+
+it.each([
   ['{allowPrivilegeEscalation: false}', false],
   ['{allowPrivilegeEscalation: false, runAsUser: YOUR_VALUE}', true],
 ] as const)('checks the replacement security context %s', async (replacement, disabled) => {
