@@ -18,6 +18,7 @@ import { ScanNowButton } from '../common/ScanNowButton';
 import makeSeverityLabel from '../common/SeverityLabel';
 import HeadlampTable from '../common/Table';
 import { getURLSegments, useURLSearchParam } from '../common/url';
+import { workloadIdentity } from '../common/workloadIdentity';
 import { getKubescapeNamespace } from '../custom-objects/api-queries';
 import { GuidedVulnerabilityExceptionForm } from '../exceptions/GuidedVulnerabilityExceptionForm';
 import {
@@ -114,14 +115,15 @@ function WorkloadVulnerabilities(
   }>
 ) {
   const { summary, manifestAll, manifestRelevant, cluster, scanActions } = props;
+  const identity = useMemo(() => workloadIdentity(summary.metadata), [summary]);
   const workload = useMemo<ScannedWorkload>(
     () => ({
-      kind: summary.metadata.labels['kubescape.io/workload-kind'],
-      name: summary.metadata.labels['kubescape.io/workload-name'],
-      namespace: summary.metadata.labels['kubescape.io/workload-namespace'],
+      kind: identity.kind ?? '',
+      name: identity.name ?? '',
+      namespace: identity.namespace ?? '',
       image: summary.metadata.annotations['kubescape.io/image-tag'],
     }),
-    [summary]
+    [identity, summary]
   );
   const { exceptions, reload } = useSecurityExceptions([cluster ?? ''], [workload.kind]);
   const exceptionData = exceptions.get(cluster ?? '');
@@ -205,19 +207,19 @@ function WorkloadVulnerabilities(
           rows={[
             {
               name: 'Workload',
-              value: summary.metadata.labels['kubescape.io/workload-name'],
+              value: workload.name,
             },
             {
               name: 'Namespace',
-              value: summary.metadata.labels['kubescape.io/workload-namespace'],
+              value: workload.namespace,
             },
             {
               name: 'Container',
-              value: summary.metadata.labels['kubescape.io/workload-container-name'],
+              value: identity.container ?? '',
             },
             {
               name: 'Kind',
-              value: summary.metadata.labels['kubescape.io/workload-kind'],
+              value: workload.kind,
             },
             {
               name: 'Image',

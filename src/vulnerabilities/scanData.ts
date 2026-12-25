@@ -1,3 +1,4 @@
+import { workloadIdentity } from '../common/workloadIdentity';
 import type { QueryTask } from '../query';
 import type { VulnerabilityManifest } from '../softwarecomposition/VulnerabilityManifest';
 import type { VulnerabilityManifestSummary } from '../softwarecomposition/VulnerabilityManifestSummary';
@@ -142,13 +143,14 @@ export function toWorkloadScan(
   images: Map<string, ImageScan>
 ): WorkloadScan {
   const cluster = summary.metadata.cluster;
+  const identity = workloadIdentity(summary.metadata);
   return {
     manifestName: summary.metadata.name,
-    name: summary.metadata.labels['kubescape.io/workload-name'],
-    namespace: summary.metadata.labels['kubescape.io/workload-namespace'],
+    name: identity.name ?? '',
+    namespace: identity.namespace ?? '',
     cluster,
-    container: summary.metadata.labels['kubescape.io/workload-container-name'],
-    kind: summary.metadata.labels['kubescape.io/workload-kind'],
+    container: identity.container ?? '',
+    kind: identity.kind ?? '',
     imageScan: findImageScan(images, cluster, summary.spec.vulnerabilitiesRef?.all),
     relevant: findImageScan(images, cluster, summary.spec.vulnerabilitiesRef?.relevant),
     scannedAt: getScanTime(summary),

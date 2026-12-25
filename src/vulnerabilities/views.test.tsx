@@ -869,3 +869,41 @@ it('offers a rescan only for workloads whose scan names the workload', async () 
   await waitFor(() => expect(valueFor('Image last evaluated').textContent).toBe(T1));
   expect(screen.queryByRole('button', { name: 'Rescan' })).toBeNull();
 });
+
+it('shows the full identity of a long-name workload in its vulnerability details', async () => {
+  const name = `kube-controller-manager-${'a'.repeat(45)}.node.example`;
+  const workload = summary();
+  workload.metadata.annotations[
+    'kubescape.io/wlid'
+  ] = `wlid://cluster-prod/namespace-workloads/pod-${name}`;
+  workload.metadata.annotations['kubescape.io/workload-container-name'] = 'app';
+  workload.metadata.labels['kubescape.io/workload-kind'] = 'Pod';
+  delete workload.metadata.labels['kubescape.io/workload-name'];
+  mocks.request.mockImplementation(async (url: string) =>
+    url.includes('summaries/') ? workload : manifest()
+  );
+  render(<WorkloadDetails />);
+  await waitFor(() => expect(valueFor('Workload').textContent).toBe(name));
+  expect(valueFor('Kind').textContent).toBe('Pod');
+  expect(valueFor('Container').textContent).toBe('app');
+});
+
+it('matches a workload-scoped exception to a long-name vulnerability summary', async () => {
+  const name = `kube-controller-manager-${'a'.repeat(45)}.node.example`;
+  const workload = summary();
+  workload.metadata.annotations[
+    'kubescape.io/wlid'
+  ] = `wlid://cluster-prod/namespace-workloads/pod-${name}`;
+  workload.metadata.labels['kubescape.io/workload-kind'] = 'Pod';
+  delete workload.metadata.labels['kubescape.io/workload-name'];
+  const exception = acceptance([{ id: 'CVE-1' }]);
+  exception.spec.match.resources = [{ kind: 'Pod', name }];
+  mocks.request.mockImplementation(async (url: string) => {
+    if (url.endsWith('/clustersecurityexceptions') || url === '/api/v1/namespaces')
+      return { items: [] };
+    if (url.endsWith('/securityexceptions')) return { items: [exception] };
+    return url.includes('summaries/') ? workload : manifest();
+  });
+  render(<WorkloadDetails />);
+  await waitFor(() => expect(screen.getByText('Accepted')).toBeTruthy());
+});

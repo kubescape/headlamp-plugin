@@ -1,0 +1,101 @@
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import { vi } from 'vitest';
+import addKubescapeWorkloadSection from './WorkloadSection';
+
+const mocks = vi.hoisted(() => ({ fetch: vi.fn(), list: vi.fn() }));
+vi.mock('../model', () => ({
+  fetchObject: mocks.fetch,
+  vulnerabilityManifestSummaryClass: {},
+  workloadConfigurationScanSummaryClass: { useGet: () => [null] },
+}));
+vi.mock('../query', () => ({ paginatedListQuery: mocks.list }));
+vi.mock('../index', () => ({ RoutingName: { KubescapeVulnerabilityDetails: 'vuln' } }));
+vi.mock('../compliance/ControlsSummary', () => ({ getControlsSummary: () => '' }));
+vi.mock('../vulnerabilities/CVESummary', () => ({ getCVESummary: () => '2 high' }));
+vi.mock('@kinvolk/headlamp-plugin/lib/CommonComponents', () => ({
+  Link: ({ children, params }: any) => (
+    <a href={`/${params.namespace}/${params.name}`}>{children}</a>
+  ),
+  SectionBox: ({ children }: any) => <section>{children}</section>,
+  NameValueTable: ({ rows }: any) => (
+    <div>
+      {rows.map((row: any, i: number) => (
+        <div key={i}>
+          {row.name} {row.value}
+        </div>
+      ))}
+    </div>
+  ),
+}));
+
+const longName = `workload-${'a'.repeat(62)}.node.example`;
+function renderWorkload(name: string) {
+  const resource: any = {
+    kind: 'Deployment',
+    cluster: 'cluster-a',
+    jsonData: {
+      metadata: { name, namespace: 'shop' },
+      spec: { template: { spec: { containers: [{ name: 'app' }] } } },
+    },
+  };
+  const sections = addKubescapeWorkloadSection(resource, [{ id: 'METADATA' }]);
+  return render(sections[1].section);
+}
+function stored(name: string, resourceName: string) {
+  return {
+    metadata: {
+      name: resourceName,
+      namespace: 'shop',
+      annotations: {
+        'kubescape.io/wlid': `wlid://cluster-prod/namespace-shop/deployment-${name}`,
+        'kubescape.io/workload-container-name': 'app',
+      },
+      labels: {
+        'kubescape.io/workload-kind': 'Deployment',
+        'kubescape.io/workload-namespace': 'shop',
+        'kubescape.io/workload-container-name': 'app',
+      },
+    },
+  };
+}
+beforeEach(() => {
+  mocks.fetch.mockReset();
+  mocks.list.mockReset();
+});
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+it('finds a long dotted workload summary using its authoritative identity', async () => {
+  mocks.fetch.mockRejectedValue(new Error('404'));
+  mocks.list.mockResolvedValue({ items: [stored(longName, 'deployment.workload-app-hash')] });
+  vi.stubGlobal('crypto', {});
+  renderWorkload(longName);
+  await waitFor(() => expect(screen.getByText('Vulnerabilities / app')).toBeTruthy(), {
+    timeout: 400,
+  });
+  expect(screen.getByText('Vulnerabilities / app').getAttribute('href')).toBe(
+    '/shop/deployment.workload-app-hash'
+  );
+});
+
+it('continues to find a legacy short workload summary', async () => {
+  mocks.fetch.mockResolvedValue(stored('web', 'deployment-web-app'));
+  renderWorkload('web');
+  await waitFor(() => expect(screen.getByText('Vulnerabilities / app')).toBeTruthy());
+  expect(mocks.fetch).toHaveBeenCalledWith(
+    'deployment-web-app',
+    'shop',
+    'cluster-a',
+    expect.anything()
+  );
+});
+
+it('does not display a legacy summary belonging to another workload', async () => {
+  mocks.fetch.mockResolvedValue(stored('other', 'deployment-web-app'));
+  renderWorkload('web');
+  await waitFor(() => expect(mocks.fetch).toHaveBeenCalled());
+  await act(async () => {});
+  expect(screen.queryByText('Vulnerabilities / app')).toBeNull();
+});

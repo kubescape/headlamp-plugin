@@ -3,6 +3,7 @@
   and kept for a few minutes.
 */
 import { useEffect, useSyncExternalStore } from 'react';
+import { workloadIdentity } from '../common/workloadIdentity';
 import { vulnerabilityManifestSummaryClass, workloadConfigurationScanSummaryClass } from '../model';
 import { paginatedListQuery } from '../query';
 import type { WorkloadRef } from './scannedWorkload';
@@ -41,10 +42,7 @@ export function workloadKey(namespace: string, kind: string, name: string) {
 }
 
 function keyOfSummary(summary: any): string | undefined {
-  const labels = summary.metadata?.labels ?? {};
-  const kind = labels['kubescape.io/workload-kind'];
-  const name = labels['kubescape.io/workload-name'];
-  const namespace = labels['kubescape.io/workload-namespace'] ?? summary.metadata?.namespace;
+  const { kind, name, namespace } = workloadIdentity(summary.metadata);
   return kind && name && namespace ? workloadKey(namespace, kind, name) : undefined;
 }
 
@@ -65,7 +63,7 @@ export function summarizeWorkloads(
       containers: [],
     };
     const container: ContainerVulnerabilities = {
-      container: summary.metadata.labels['kubescape.io/workload-container-name'] ?? '',
+      container: workloadIdentity(summary.metadata).container ?? '',
       name: summary.metadata.name,
       critical: 0,
       high: 0,

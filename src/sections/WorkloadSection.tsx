@@ -4,15 +4,13 @@
 import { Link, NameValueTable, SectionBox } from '@kinvolk/headlamp-plugin/lib/CommonComponents';
 import { KubeObject } from '@kinvolk/headlamp-plugin/lib/k8s/KubeObject';
 import { useEffect, useState } from 'react';
+import { workloadIdentity } from '../common/workloadIdentity';
 import { getControlsSummary } from '../compliance/ControlsSummary';
 import { RoutingName } from '../index';
-import {
-  fetchObject,
-  vulnerabilityManifestSummaryClass,
-  workloadConfigurationScanSummaryClass,
-} from '../model';
+import { workloadConfigurationScanSummaryClass } from '../model';
 import { getCVESummary } from '../vulnerabilities/CVESummary';
 import { findScannedWorkload, WorkloadRef } from './scannedWorkload';
+import { fetchVulnerabilitySummaries } from './vulnerabilitySummaries';
 
 // Workload kinds with Kubescape results, with the location of their pod spec. Pods show the
 // results of the workload that runs them.
@@ -96,33 +94,27 @@ function ScanResults(props: Readonly<{ resource: KubeObject; workload: WorkloadR
   });
 
   const podSpec = podSpecGetters[kind]?.(resource.jsonData.spec);
-  const manifestNames: string[] = [
+  const containerNames: string[] = [
     ...(podSpec?.containers ?? []),
     ...(podSpec?.initContainers ?? []),
-  ].map((container: any) => `${scanName}-${container.name}`);
-  const manifestNamesKey = manifestNames.join(',');
+  ].map((container: any) => container.name);
+  const containerNamesKey = JSON.stringify(containerNames);
 
   useEffect(() => {
     let active = true;
+    setVulnerabilityScans(null);
     // A container that has not been scanned yet has no summary; show the ones that exist.
-    Promise.allSettled(
-      manifestNames.map(name =>
-        fetchObject(name, namespace, resource.cluster, vulnerabilityManifestSummaryClass)
-      )
-    ).then(results => {
-      if (!active) return;
-      setVulnerabilityScans(
-        results
-          .filter((result): result is PromiseFulfilledResult<any> => result.status === 'fulfilled')
-          .map(result => result.value)
-      );
-    });
+    fetchVulnerabilitySummaries(workload, containerNames, namespace, resource.cluster).then(
+      results => {
+        if (active) setVulnerabilityScans(results);
+      }
+    );
     return () => {
       active = false;
     };
-    // manifestNamesKey covers manifestNames, which is rebuilt on every render
+    // containerNamesKey covers containerNames, which is rebuilt on every render
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [manifestNamesKey, namespace, resource.cluster]);
+  }, [containerNamesKey, workload.kind, workload.name, namespace, resource.cluster]);
 
   const tableRows: { name: JSX.Element | string; value: JSX.Element | string }[] = [];
 
@@ -160,11 +152,7 @@ function ScanResults(props: Readonly<{ resource: KubeObject; workload: WorkloadR
               namespace: namespace,
             }}
           >
-            {`Vulnerabilities / ${
-              vulnerabilityScan.metadata.labels
-                ? vulnerabilityScan.metadata.labels['kubescape.io/workload-container-name']
-                : ''
-            }`}
+            {`Vulnerabilities / ${workloadIdentity(vulnerabilityScan.metadata).container ?? ''}`}
           </Link>
         ),
         value: getCVESummary(vulnerabilityScan, false, false),
