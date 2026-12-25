@@ -3,10 +3,13 @@ import type { ReactNode } from 'react';
 import { vi } from 'vitest';
 import { clearClusterSetups } from '../common/kubescapeSetup';
 import ComplianceView, { configurationScanContext } from './Compliance';
+import WorkloadDetails from './WorkloadScanDetails';
 
 // Values returned by hooks are created once, so that the effects depending on them only run once
 const mocks = vi.hoisted(() => ({
   request: vi.fn(),
+  stream: vi.fn(),
+  fetchObject: vi.fn(),
   config: { framework: '', activeFrameworks: [], pageSize: 1, alertmanagerUrl: undefined },
   regoData: {
     controls: [],
@@ -18,7 +21,14 @@ const mocks = vi.hoisted(() => ({
 }));
 // The setup check has its own tests
 vi.mock('../common/SetupCheck', () => ({ SetupCheck: () => null }));
-vi.mock('@kinvolk/headlamp-plugin/lib/ApiProxy', () => ({ request: mocks.request }));
+vi.mock('@kinvolk/headlamp-plugin/lib/ApiProxy', () => ({
+  request: mocks.request,
+  stream: mocks.stream,
+}));
+vi.mock('../common/url', () => ({ getURLSegments: () => ['deployment-web', 'shop', 'cluster-a'] }));
+vi.mock('../exceptions/GuidedComplianceExceptionForm', () => ({
+  GuidedComplianceExceptionForm: () => null,
+}));
 vi.mock('../common/clusterContext', () => ({
   getAllowedNamespaces: () => [],
   isAllowedNamespaceUpdated: () => false,
@@ -27,6 +37,7 @@ vi.mock('@kinvolk/headlamp-plugin/lib/CommonComponents', () => ({
   Link: () => null,
   SectionBox: ({ children }: { children: ReactNode }) => <section>{children}</section>,
   Table: () => null,
+  NameValueTable: ({ rows }: any) => rows.map((row: any) => <div key={row.name}>{row.value}</div>),
   Tabs: () => null,
 }));
 vi.mock('../index', () => ({ RoutingName: {}, useHLSelectedClusters: () => mocks.clusters }));
@@ -35,6 +46,8 @@ vi.mock('../common/config-store', () => ({
 }));
 vi.mock('../rego', () => ({ useRegoData: () => mocks.regoData }));
 vi.mock('../model', () => ({
+  workloadConfigurationScanClass: {},
+  fetchObject: mocks.fetchObject,
   customObjectLabel: 'kubescape.io/custom-object',
   workloadConfigurationScanSummaryClass: {
     apiEndpoint: {
@@ -143,4 +156,40 @@ it('uses the exceptions that the scanner applied when risk acceptance is enabled
   expect(mocks.request.mock.calls.map(([url]) => url)).not.toContain(
     '/apis/kubescape.io/v1beta1/securityexceptions'
   );
+});
+
+it('refreshes the open configuration report and its counts after an external scan', async () => {
+  const cancel = vi.fn();
+  mocks.stream.mockReturnValue({ cancel });
+  const report = scan('shop', 'web');
+  Object.assign(report.metadata, { uid: 'scan-a', resourceVersion: '1' });
+  const updated = scan('shop', 'web');
+  updated.spec.controls['C-0001'].status.status = 'passed';
+  mocks.fetchObject.mockResolvedValueOnce(report).mockResolvedValueOnce({
+    ...updated,
+    spec: { ...updated.spec, metadata: { report: { createdAt: '2026-12-24T04:34:08Z' } } },
+  });
+
+  const view = render(<WorkloadDetails />);
+  expect(await screen.findByText(/Failed 1, Passed 0/)).toBeTruthy();
+  expect(screen.getByText('Unknown')).toBeTruthy();
+  expect(mocks.stream).toHaveBeenCalledTimes(1);
+  const [url, notify, options] = mocks.stream.mock.calls[0];
+  expect(url).toContain('/namespaces/shop/workloadconfigurationscans?');
+  expect(new URLSearchParams(url.split('?')[1]).get('fieldSelector')).toBe(
+    'metadata.name=deployment-web'
+  );
+  expect(options.cluster).toBe('cluster-a');
+
+  await act(async () => {
+    notify({ type: 'ADDED', object: { metadata: report.metadata } });
+    notify({ type: 'MODIFIED', object: { metadata: scan('shop', 'other').metadata } });
+  });
+  expect(mocks.fetchObject).toHaveBeenCalledTimes(1);
+
+  await act(async () => notify({ type: 'MODIFIED', object: { metadata: updated.metadata } }));
+  expect(screen.getByText(/Failed 0, Passed 1/)).toBeTruthy();
+  expect(screen.getByText('2026-12-24T04:34:08Z')).toBeTruthy();
+  view.unmount();
+  expect(cancel).toHaveBeenCalledTimes(1);
 });

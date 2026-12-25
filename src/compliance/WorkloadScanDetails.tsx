@@ -8,11 +8,12 @@ import {
   SectionBox,
 } from '@kinvolk/headlamp-plugin/lib/CommonComponents';
 import { IconButton, Link, Tooltip } from '@mui/material';
-import { useEffect, useState } from 'react';
+import { useEffect, useReducer, useState } from 'react';
 import { createExceptionCheck, PermittedIconButton } from '../common/permissions';
 import { StatusLabel, StatusLabelProps } from '../common/StatusLabel';
 import HeadlampTable from '../common/Table';
 import { getURLSegments } from '../common/url';
+import { useScanWatch } from '../common/useScanWatch';
 import { GuidedComplianceExceptionForm } from '../exceptions/GuidedComplianceExceptionForm';
 import { RoutingName } from '../index';
 import { fetchObject, workloadConfigurationScanClass } from '../model';
@@ -22,19 +23,39 @@ import { configurationScanContext } from './Compliance';
 
 export default function KubescapeWorkloadConfigurationScanDetails() {
   const [name, namespace, cluster] = getURLSegments(-1, -2, -3);
+  return (
+    <ConfigurationDetails
+      key={JSON.stringify([cluster, namespace, name])}
+      name={name}
+      namespace={namespace}
+      cluster={cluster}
+    />
+  );
+}
+
+function ConfigurationDetails({
+  name,
+  namespace,
+  cluster,
+}: Readonly<{ name: string; namespace: string; cluster: string }>) {
+  const [reloadKey, reload] = useReducer((n: number) => n + 1, 0);
   const [configurationScan, setConfigurationScan] = useState<WorkloadConfigurationScan | null>(
     null
   );
 
+  useScanWatch(cluster, 'workloadconfigurationscans', configurationScan?.metadata, reload);
+
   useEffect(() => {
-    fetchObject(name, namespace, cluster, workloadConfigurationScanClass).then(
-      (result: WorkloadConfigurationScan) => {
-        if (result) {
+    let cancelled = false;
+    fetchObject(name, namespace, cluster, workloadConfigurationScanClass)
+      .then((result: WorkloadConfigurationScan) => {
+        if (result && !cancelled) {
           result.metadata.cluster = cluster;
           const workloadConfigurationScanSummary = configurationScanContext.workloadScans.find(
             w =>
               w.metadata.name === result.metadata.name &&
-              w.metadata.namespace === result.metadata.namespace
+              w.metadata.namespace === result.metadata.namespace &&
+              w.metadata.cluster === cluster
           );
 
           if (workloadConfigurationScanSummary) {
@@ -47,9 +68,12 @@ export default function KubescapeWorkloadConfigurationScanDetails() {
           }
           setConfigurationScan(result);
         }
-      }
-    );
-  }, []);
+      })
+      .catch(error => console.error(error));
+    return () => {
+      cancelled = true;
+    };
+  }, [cluster, namespace, name, reloadKey]);
   if (!configurationScan) {
     return <></>;
   }

@@ -19,6 +19,7 @@ import WorkloadDetails, { fetchVulnerabilityManifest } from './WorkloadScanDetai
 
 const mocks = vi.hoisted(() => ({
   request: vi.fn(),
+  stream: vi.fn(),
   imageGet: vi.fn(),
   sbomGet: vi.fn(),
   sbomFilteredGet: vi.fn(),
@@ -57,7 +58,10 @@ vi.mock('../common/url', () => ({
   getURLSegments: () => [mocks.name, 'workloads'],
   useURLSearchParam: (name: string) => [name === 'severity' ? mocks.severity : null, () => {}],
 }));
-vi.mock('@kinvolk/headlamp-plugin/lib/ApiProxy', () => ({ request: mocks.request }));
+vi.mock('@kinvolk/headlamp-plugin/lib/ApiProxy', () => ({
+  request: mocks.request,
+  stream: mocks.stream,
+}));
 vi.mock('@kinvolk/headlamp-plugin/lib/Utils', () => ({ getCluster: () => mocks.cluster }));
 vi.mock('../exceptions/GuidedVulnerabilityExceptionForm', () => ({
   GuidedVulnerabilityExceptionForm: ({ cveIds, acceptRisk }: any) => (
@@ -132,6 +136,7 @@ vi.mock('@kinvolk/headlamp-plugin/lib/CommonComponents', () => ({
 beforeEach(() => {
   mocks.saveToFile.mockReset();
   mocks.request.mockReset();
+  mocks.stream.mockReset().mockImplementation(() => ({ cancel: vi.fn() }));
   mocks.imageGet.mockReset();
   mocks.sbomGet.mockReset();
   mocks.sbomFilteredGet.mockReset();
@@ -868,4 +873,86 @@ it('offers a rescan only for workloads whose scan names the workload', async () 
   render(<WorkloadDetails />);
   await waitFor(() => expect(valueFor('Image last evaluated').textContent).toBe(T1));
   expect(screen.queryByRole('button', { name: 'Rescan' })).toBeNull();
+});
+
+it('refreshes a same-name image report without a summary update and follows changed references', async () => {
+  const first = summary();
+  first.spec.vulnerabilitiesRef.relevant = undefined;
+  let current = first;
+  let image = manifest();
+  mocks.request.mockImplementation(async (url: string) =>
+    url.includes('summaries/') ? current : image
+  );
+
+  const view = render(<WorkloadDetails />);
+  expect(await screen.findByText('CVE-1')).toBeTruthy();
+  expect(valueFor('Image last evaluated').textContent).toBe(T1);
+  expect(mocks.stream).toHaveBeenCalledTimes(2);
+  const watch = (name: string) => {
+    const index = mocks.stream.mock.calls.findIndex(
+      ([url]) =>
+        new URLSearchParams(url.split('?')[1]).get('fieldSelector') === 'metadata.name=' + name
+    );
+    const [url, notify, options] = mocks.stream.mock.calls[index];
+    return { url, notify, options, cancel: mocks.stream.mock.results[index].value.cancel };
+  };
+  const imageWatch = watch('image-123');
+  expect(imageWatch.url).toContain('/namespaces/reports/vulnerabilitymanifests?');
+  expect(imageWatch.options.cluster).toBe('cluster-a');
+
+  image = manifest(T2);
+  image.spec.payload.matches = [match('CVE-2')];
+  await act(async () =>
+    imageWatch.notify({ type: 'MODIFIED', object: { metadata: image.metadata } })
+  );
+  expect(valueFor('Image last evaluated').textContent).toBe(T2);
+  expect(screen.getByText('CVE-2')).toBeTruthy();
+  expect(screen.queryByText('CVE-1')).toBeNull();
+  expect(valueFor('Scan record created').textContent).toBe(T0);
+
+  current = summary();
+  current.spec.vulnerabilitiesRef.all = undefined;
+  image = manifest(T1);
+  image.metadata.name = 'relevant-123';
+  image.metadata.namespace = 'relevant-reports';
+  await act(async () =>
+    watch('workload-123').notify({ type: 'MODIFIED', object: { metadata: current.metadata } })
+  );
+  expect(valueFor('Relevant findings last evaluated').textContent).toBe(T1);
+  expect(watch('relevant-123').url).toContain('/namespaces/relevant-reports/');
+  expect(imageWatch.cancel).toHaveBeenCalledTimes(1);
+
+  view.unmount();
+  for (const { value } of mocks.stream.mock.results) expect(value.cancel).toHaveBeenCalledTimes(1);
+});
+
+it('watches a pending report and ignores late responses from the previous cluster', async () => {
+  const s = summary();
+  s.spec.vulnerabilitiesRef.relevant = undefined;
+  const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+  let resolveOld: (report: ReturnType<typeof manifest>) => void;
+  mocks.request.mockImplementation(async (url: string) => {
+    if (url.includes('summaries/')) return s;
+    throw new Error('pending report');
+  });
+  const view = render(<WorkloadDetails />);
+  await waitFor(() => expect(valueFor('Image last evaluated').textContent).toBe('Unknown'));
+  error.mockRestore();
+
+  const pendingWatch = mocks.stream.mock.calls.find(([url]) =>
+    url.includes('/namespaces/reports/')
+  );
+  expect(pendingWatch).toBeDefined();
+  const [, notify] = pendingWatch!;
+  mocks.request.mockImplementation(async (url: string, options: { cluster: string }) => {
+    if (url.includes('summaries/')) return s;
+    if (options.cluster === 'cluster-a') return new Promise(resolve => (resolveOld = resolve));
+    return manifest(T2);
+  });
+  await act(async () => notify({ type: 'ADDED', object: { metadata: manifest().metadata } }));
+  mocks.cluster = 'cluster-b';
+  view.rerender(<WorkloadDetails />);
+  await waitFor(() => expect(valueFor('Image last evaluated').textContent).toBe(T2));
+  await act(async () => resolveOld(manifest(T1)));
+  expect(valueFor('Image last evaluated').textContent).toBe(T2);
 });

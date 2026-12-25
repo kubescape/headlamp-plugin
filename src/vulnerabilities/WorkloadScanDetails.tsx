@@ -11,13 +11,14 @@ import {
 } from '@kinvolk/headlamp-plugin/lib/CommonComponents';
 import { getCluster } from '@kinvolk/headlamp-plugin/lib/Utils';
 import { Button, Chip, FormControlLabel, Link, Stack, Switch } from '@mui/material';
-import { ReactNode, useEffect, useMemo, useRef, useState } from 'react';
+import { ReactNode, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { vulnerabilityScanCommand } from '../common/operatorCommands';
 import { createExceptionCheck, Permitted, PermittedIconButton } from '../common/permissions';
 import { ScanNowButton } from '../common/ScanNowButton';
 import makeSeverityLabel from '../common/SeverityLabel';
 import HeadlampTable from '../common/Table';
 import { getURLSegments, useURLSearchParam } from '../common/url';
+import { useScanWatch } from '../common/useScanWatch';
 import { getKubescapeNamespace } from '../custom-objects/api-queries';
 import { GuidedVulnerabilityExceptionForm } from '../exceptions/GuidedVulnerabilityExceptionForm';
 import {
@@ -43,24 +44,42 @@ export default function KubescapeVulnerabilityDetails() {
   const [name, namespace] = getURLSegments(-1, -2);
   const cluster = getCluster() ?? undefined;
 
-  const [summary, setSummary] = useState<VulnerabilityManifestSummary | null>(null);
-  const [manifestAll, setManifestAll] = useState<VulnerabilityManifest | null>(null);
-  const [manifestRelevant, setManifestRelevant] = useState<VulnerabilityManifest | null>(null);
+  return (
+    <VulnerabilityDetails
+      key={JSON.stringify([cluster, namespace, name])}
+      name={name}
+      namespace={namespace}
+      cluster={cluster}
+    />
+  );
+}
+
+function VulnerabilityDetails({
+  name,
+  namespace,
+  cluster,
+}: Readonly<{ name: string; namespace: string; cluster?: string }>) {
+  const [reports, setReports] = useState<WorkloadReports>();
+  const [summary, manifestAll, manifestRelevant] = reports ?? [null, null, null];
   const [scanStarted, setScanStarted] = useState(false);
-  // changed to read the scan results again
-  const [reloadKey, setReloadKey] = useState(0);
+  const [reloadKey, reload] = useReducer((n: number) => n + 1, 0);
+
+  useScanWatch(cluster, 'vulnerabilitymanifestsummaries', summary?.metadata, reload);
+  // A report can change under the same name without the summary changing.
+  const refs = summary?.spec.vulnerabilitiesRef;
+  useScanWatch(cluster, 'vulnerabilitymanifests', reportTarget(manifestAll, refs?.all), reload);
+  useScanWatch(
+    cluster,
+    'vulnerabilitymanifests',
+    reportTarget(manifestRelevant, refs?.relevant),
+    reload
+  );
 
   useEffect(() => {
     let cancelled = false;
-    setSummary(null);
-    setManifestAll(null);
-    setManifestRelevant(null);
     fetchVulnerabilityManifest(name, namespace, cluster)
-      .then(([summary, all, relevant]) => {
-        if (cancelled) return;
-        setSummary(summary);
-        setManifestAll(all);
-        setManifestRelevant(relevant);
+      .then(result => {
+        if (!cancelled) setReports(result);
       })
       .catch(error => console.error(error));
     return () => {
@@ -89,7 +108,7 @@ export default function KubescapeVulnerabilityDetails() {
                 onStarted={() => setScanStarted(true)}
               />
               {scanStarted && (
-                <Button variant="outlined" size="small" onClick={() => setReloadKey(k => k + 1)}>
+                <Button variant="outlined" size="small" onClick={reload}>
                   Reload results
                 </Button>
               )}
@@ -556,14 +575,28 @@ function Matches(
   );
 }
 
+type WorkloadReports = [
+  VulnerabilityManifestSummary,
+  VulnerabilityManifest | null,
+  VulnerabilityManifest | null
+];
+
+// Watch the resolved namespace, including the operator namespace fallback.
+// If the summary arrived before the report, listen for its creation.
+function reportTarget(
+  report: VulnerabilityManifest | null,
+  ref?: { name: string; namespace?: string }
+) {
+  if (report) return report.metadata;
+  if (ref?.name) return { name: ref.name, namespace: getManifestNamespace(ref) };
+}
+
 // Full reports carry evaluation times; the summary only supplies their references.
 export async function fetchVulnerabilityManifest(
   name: string,
   namespace: string,
   cluster?: string
-): Promise<
-  [VulnerabilityManifestSummary, VulnerabilityManifest | null, VulnerabilityManifest | null]
-> {
+): Promise<WorkloadReports> {
   const summary: VulnerabilityManifestSummary = await request(
     `/apis/spdx.softwarecomposition.kubescape.io/v1beta1/namespaces/${namespace}/vulnerabilitymanifestsummaries/${name}`,
     { cluster }
