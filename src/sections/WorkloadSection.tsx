@@ -10,7 +10,7 @@ import { RoutingName } from '../index';
 import { workloadConfigurationScanSummaryClass } from '../model';
 import { getCVESummary } from '../vulnerabilities/CVESummary';
 import { findScannedWorkload, WorkloadRef } from './scannedWorkload';
-import { fetchVulnerabilitySummaries } from './vulnerabilitySummaries';
+import { fetchVulnerabilitySummaries, type VulnerabilityLookup } from './vulnerabilitySummaries';
 
 // Workload kinds with Kubescape results, with the location of their pod spec. Pods show the
 // results of the workload that runs them.
@@ -87,7 +87,7 @@ function ScanResults(props: Readonly<{ resource: KubeObject; workload: WorkloadR
   const kind = resource.kind;
 
   const scanName = `${workload.kind.toLowerCase()}-${workload.name.toLowerCase()}`;
-  const [vulnerabilityScans, setVulnerabilityScans] = useState<any[] | null>(null);
+  const [vulnerabilityScans, setVulnerabilityScans] = useState<VulnerabilityLookup | null>(null);
 
   const [configurationScan] = workloadConfigurationScanSummaryClass.useGet(scanName, namespace, {
     cluster: resource.cluster,
@@ -142,7 +142,7 @@ function ScanResults(props: Readonly<{ resource: KubeObject; workload: WorkloadR
   }
 
   if (vulnerabilityScans) {
-    for (const vulnerabilityScan of vulnerabilityScans) {
+    for (const vulnerabilityScan of vulnerabilityScans.summaries) {
       tableRows.push({
         name: (
           <Link
@@ -156,6 +156,14 @@ function ScanResults(props: Readonly<{ resource: KubeObject; workload: WorkloadR
           </Link>
         ),
         value: getCVESummary(vulnerabilityScan, false, false),
+      });
+    }
+    if (vulnerabilityScans.failedContainers.length) {
+      tableRows.push({
+        name: 'Vulnerabilities',
+        value: `Could not load vulnerability reports for ${vulnerabilityScans.failedContainers.join(
+          ', '
+        )}. Check your connection and access to scan summaries.`,
       });
     }
   }

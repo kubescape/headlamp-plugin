@@ -29,13 +29,13 @@ vi.mock('@kinvolk/headlamp-plugin/lib/CommonComponents', () => ({
 }));
 
 const longName = `workload-${'a'.repeat(62)}.node.example`;
-function renderWorkload(name: string) {
+function renderWorkload(name: string, names = ['app']) {
   const resource: any = {
     kind: 'Deployment',
     cluster: 'cluster-a',
     jsonData: {
       metadata: { name, namespace: 'shop' },
-      spec: { template: { spec: { containers: [{ name: 'app' }] } } },
+      spec: { template: { spec: { containers: names.map(name => ({ name })) } } },
     },
   };
   const sections = addKubescapeWorkloadSection(resource, [{ id: 'METADATA' }]);
@@ -98,4 +98,25 @@ it('does not display a legacy summary belonging to another workload', async () =
   await waitFor(() => expect(mocks.fetch).toHaveBeenCalled());
   await act(async () => {});
   expect(screen.queryByText('Vulnerabilities / app')).toBeNull();
+});
+
+it('shows failed reads alongside available summaries and omits unscanned containers', async () => {
+  mocks.fetch
+    .mockResolvedValueOnce(stored('web', 'deployment-web-app'))
+    .mockRejectedValueOnce({ status: 404 })
+    .mockRejectedValueOnce({ status: 403 })
+    .mockRejectedValueOnce(new Error('offline'));
+  renderWorkload('web', ['app', 'unscanned', 'forbidden', 'offline']);
+  expect(await screen.findByText('Vulnerabilities / app')).toBeTruthy();
+  expect(
+    screen.getByText(/Could not load vulnerability reports for forbidden, offline/)
+  ).toBeTruthy();
+  expect(screen.queryByText(/unscanned/)).toBeNull();
+});
+
+it('reports a list error when the browser cannot compute the summary name', async () => {
+  vi.stubGlobal('crypto', {});
+  mocks.list.mockRejectedValue({ status: 403 });
+  renderWorkload(longName);
+  expect(await screen.findByText(/Could not load vulnerability reports for app/)).toBeTruthy();
 });
