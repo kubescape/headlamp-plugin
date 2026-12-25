@@ -8,6 +8,12 @@ on:
         required: true
         default: 'v0.0.0'
 
+# Keep same-tag publishers from replacing release assets concurrently.
+concurrency:
+  group: release-${{ github.event.inputs.releaseName }}
+  cancel-in-progress: false
+  queue: max
+
 permissions:
   contents: read
 
