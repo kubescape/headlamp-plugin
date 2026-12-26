@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import type { Dispatch, ReactNode, SetStateAction } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { vi } from 'vitest';
+import CVEResults from './CVEResults';
 import ImageDetails from './ImageDetails';
 import ImageList from './ImageList';
 import ResourceList from './ResourceList';
@@ -19,6 +20,7 @@ import WorkloadDetails, { fetchVulnerabilityManifest } from './WorkloadScanDetai
 
 const mocks = vi.hoisted(() => ({
   request: vi.fn(),
+  scans: [] as WorkloadScan[],
   imageGet: vi.fn(),
   sbomGet: vi.fn(),
   sbomFilteredGet: vi.fn(),
@@ -47,6 +49,7 @@ vi.mock('../index', () => ({
   },
   useHLSelectedClusters: () => ['cluster-a', 'cluster-b'],
 }));
+vi.mock('./Vulnerabilities', () => ({ vulnerabilityContext: { workloadScans: mocks.scans } }));
 vi.mock('../model', () => ({
   vulnerabilityManifestClass: { useApiGet: mocks.imageGet },
   vulnerabilityManifestSummaryClass: {},
@@ -60,8 +63,8 @@ vi.mock('../common/url', () => ({
 vi.mock('@kinvolk/headlamp-plugin/lib/ApiProxy', () => ({ request: mocks.request }));
 vi.mock('@kinvolk/headlamp-plugin/lib/Utils', () => ({ getCluster: () => mocks.cluster }));
 vi.mock('../exceptions/GuidedVulnerabilityExceptionForm', () => ({
-  GuidedVulnerabilityExceptionForm: ({ cveIds, acceptRisk }: any) => (
-    <div>
+  GuidedVulnerabilityExceptionForm: ({ cveIds, acceptRisk, cluster }: any) => (
+    <div data-cluster={cluster}>
       {acceptRisk ? 'Accept risk of' : 'Exception for'} {cveIds.join(', ')}
     </div>
   ),
@@ -130,6 +133,7 @@ vi.mock('@kinvolk/headlamp-plugin/lib/CommonComponents', () => ({
 }));
 
 beforeEach(() => {
+  mocks.scans.length = 0;
   mocks.saveToFile.mockReset();
   mocks.request.mockReset();
   mocks.imageGet.mockReset();
@@ -939,4 +943,24 @@ it('keeps a report with mismatched namespaces visible without offering a scoped 
   expect(screen.getByText('workload')).toBeTruthy();
   expect(screen.queryByRole('button', { name: /Accept the risk/ })).toBeNull();
   expect(scan.namespace).toBe('workloads');
+});
+
+it('opens the CVE report and its exception form in the workload’s cluster', async () => {
+  mocks.name = 'CVE-1';
+  const item = summary();
+  const name = 'a'.repeat(64);
+  delete item.metadata.labels['kubescape.io/workload-name'];
+  item.metadata.annotations[
+    'kubescape.io/wlid'
+  ] = `wlid://cluster-prod/namespace-workloads/deployment-${name}`;
+  item.metadata.cluster = 'cluster-b';
+  const image = toImageScan(manifest());
+  image.cluster = item.metadata.cluster;
+  mocks.scans.push(toWorkloadScan(item, new Map([[getImageScanKey(image), image]])));
+  render(<CVEResults />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Create Security Exception' }));
+  expect(screen.getByText('Exception for CVE-1').getAttribute('data-cluster')).toBe('cluster-b');
+  expect(screen.getByText(name).getAttribute('href')).toBe(
+    '/cluster-b/workload/workloads/workload-123'
+  );
 });

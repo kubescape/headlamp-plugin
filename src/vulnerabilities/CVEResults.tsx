@@ -73,6 +73,7 @@ function Workloads(props: Readonly<{ cve: string; workloads: WorkloadScan[] }>) 
             accessorFn: (workload: WorkloadScan) => (
               <HeadlampLink
                 routeName={RoutingName.KubescapeVulnerabilityDetails}
+                activeCluster={workload.cluster}
                 params={{
                   name: workload.manifestName,
                   namespace: workload.namespace,
@@ -149,6 +150,7 @@ function Workloads(props: Readonly<{ cve: string; workloads: WorkloadScan[] }>) 
       {exceptionFormWorkload && (
         <GuidedVulnerabilityExceptionForm
           cveIds={[cve]}
+          cluster={exceptionFormWorkload.cluster}
           imageRef={exceptionFormWorkload.imageScan?.imageName}
           workloadName={exceptionFormWorkload.name}
           workloadNamespace={exceptionFormWorkload.namespace}
