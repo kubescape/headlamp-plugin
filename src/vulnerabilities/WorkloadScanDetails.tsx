@@ -18,6 +18,7 @@ import { ScanNowButton } from '../common/ScanNowButton';
 import makeSeverityLabel from '../common/SeverityLabel';
 import HeadlampTable from '../common/Table';
 import { getURLSegments, useURLSearchParam } from '../common/url';
+import { workloadIdentity } from '../common/workloadIdentity';
 import { getKubescapeNamespace } from '../custom-objects/api-queries';
 import { GuidedVulnerabilityExceptionForm } from '../exceptions/GuidedVulnerabilityExceptionForm';
 import {
@@ -114,17 +115,21 @@ function WorkloadVulnerabilities(
   }>
 ) {
   const { summary, manifestAll, manifestRelevant, cluster, scanActions } = props;
+  const identity = useMemo(() => workloadIdentity(summary.metadata), [summary]);
   const workload = useMemo<ScannedWorkload>(
     () => ({
-      kind: summary.metadata.labels['kubescape.io/workload-kind'],
-      name: summary.metadata.labels['kubescape.io/workload-name'],
-      namespace: summary.metadata.labels['kubescape.io/workload-namespace'],
+      kind: identity.kind ?? '',
+      name: identity.name ?? '',
+      namespace: identity.namespace ?? '',
       image: summary.metadata.annotations['kubescape.io/image-tag'],
     }),
-    [summary]
+    [identity, summary]
   );
-  const { exceptions, reload } = useSecurityExceptions([cluster ?? ''], [workload.kind]);
-  const exceptionData = exceptions.get(cluster ?? '');
+  const { exceptions, reload } = useSecurityExceptions(
+    identity.conflict ? [] : [cluster ?? ''],
+    identity.conflict ? [] : [workload.kind]
+  );
+  const exceptionData = identity.conflict ? undefined : exceptions.get(cluster ?? '');
   const [accepting, setAccepting] = useState(false);
   const versionSettings = useImageVersionSettings();
   const imageVersion = useImageVersion(
@@ -188,7 +193,13 @@ function WorkloadVulnerabilities(
   return (
     <>
       <SectionBox title="Vulnerabilities" backLink>
-        {(scanActions || openCves.length > 0) && (
+        {identity.conflict && (
+          <div role="alert">
+            This report has conflicting workload metadata. Rescans and exception actions are
+            unavailable.
+          </div>
+        )}
+        {!identity.conflict && (scanActions || openCves.length > 0) && (
           <Stack direction="row" spacing={1} sx={{ mb: 1 }}>
             {scanActions}
             {openCves.length > 0 && (
@@ -205,19 +216,19 @@ function WorkloadVulnerabilities(
           rows={[
             {
               name: 'Workload',
-              value: summary.metadata.labels['kubescape.io/workload-name'],
+              value: workload.name,
             },
             {
               name: 'Namespace',
-              value: summary.metadata.labels['kubescape.io/workload-namespace'],
+              value: workload.namespace,
             },
             {
               name: 'Container',
-              value: summary.metadata.labels['kubescape.io/workload-container-name'],
+              value: identity.container ?? '',
             },
             {
               name: 'Kind',
-              value: summary.metadata.labels['kubescape.io/workload-kind'],
+              value: workload.kind,
             },
             {
               name: 'Image',
@@ -260,6 +271,7 @@ function WorkloadVulnerabilities(
         {manifestAll && (
           <Matches
             findings={findings}
+            identityConflict={identity.conflict}
             relevant={manifestRelevant}
             workloadName={workload.name}
             workloadNamespace={workload.namespace}
@@ -271,7 +283,7 @@ function WorkloadVulnerabilities(
         )}
       </SectionBox>
 
-      {accepting && (
+      {!identity.conflict && accepting && (
         <GuidedVulnerabilityExceptionForm
           acceptRisk
           cveIds={openCves}
@@ -300,6 +312,7 @@ function findingId(finding: Finding) {
 function Matches(
   props: Readonly<{
     findings: Finding[];
+    identityConflict: boolean;
     relevant: VulnerabilityManifest | null;
     workloadName: string;
     workloadNamespace: string;
@@ -311,6 +324,7 @@ function Matches(
 ) {
   const {
     findings,
+    identityConflict,
     relevant,
     workloadName,
     workloadNamespace,
@@ -478,15 +492,16 @@ function Matches(
             header: '',
             accessorFn: () => '',
             // rendered for the rows on the page only
-            Cell: ({ row }: any) => (
-              <PermittedIconButton
-                check={createExceptionCheck(workloadNamespace)}
-                title="Create Vulnerability Exception"
-                onClick={() => setSelectedCve(row.original.vulnerability.id)}
-              >
-                <Icon icon="mdi:shield-plus-outline" />
-              </PermittedIconButton>
-            ),
+            Cell: ({ row }: any) =>
+              !identityConflict && (
+                <PermittedIconButton
+                  check={createExceptionCheck(workloadNamespace)}
+                  title="Create Vulnerability Exception"
+                  onClick={() => setSelectedCve(row.original.vulnerability.id)}
+                >
+                  <Icon icon="mdi:shield-plus-outline" />
+                </PermittedIconButton>
+              ),
             gridTemplate: 'min-content',
           },
         ]}
@@ -498,9 +513,10 @@ function Matches(
             },
           ],
         }}
-        enableRowSelection
+        enableRowSelection={!identityConflict}
         getRowId={findingId}
         renderRowSelectionToolbar={({ table }) => {
+          if (identityConflict) return null;
           const selected = [
             ...new Set(table.getSelectedRowModel().rows.map(row => row.original.vulnerability.id)),
           ];
@@ -523,7 +539,7 @@ function Matches(
         }}
       />
 
-      {acceptedCves && (
+      {!identityConflict && acceptedCves && (
         <GuidedVulnerabilityExceptionForm
           acceptRisk
           cveIds={acceptedCves}
@@ -540,7 +556,7 @@ function Matches(
         />
       )}
 
-      {selectedCve && (
+      {!identityConflict && selectedCve && (
         <GuidedVulnerabilityExceptionForm
           cveIds={[selectedCve]}
           imageRef={imageRef}

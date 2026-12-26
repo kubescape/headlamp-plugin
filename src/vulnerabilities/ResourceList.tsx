@@ -25,7 +25,10 @@ export default function WorkloadScanListView(
 ) {
   const { workloadScans } = props;
   const clusters = useHLSelectedClusters();
-  const kinds = useMemo(() => (workloadScans ?? []).map(w => w.kind), [workloadScans]);
+  const kinds = useMemo(
+    () => (workloadScans ?? []).filter(w => !w.identityConflict).map(w => w.kind),
+    [workloadScans]
+  );
   const { exceptions, reload } = useSecurityExceptions(clusters, kinds);
   const [accepting, setAccepting] = useState<{ workloadScan: WorkloadScan; cveIds: string[] }>();
 
@@ -35,7 +38,7 @@ export default function WorkloadScanListView(
     for (const workloadScan of workloadScans ?? []) {
       const data = exceptions.get(workloadScan.cluster);
       const imageScan = workloadScan.imageScan;
-      if (!data || !imageScan) continue;
+      if (!data || !imageScan || workloadScan.identityConflict) continue;
       const covered = workloadCveExceptions(data, {
         kind: workloadScan.kind,
         name: workloadScan.name,
@@ -195,6 +198,8 @@ export default function WorkloadScanListView(
               // rendered for the rows on the page only
               Cell: ({ row }: any) => {
                 const workloadScan: WorkloadScan = row.original;
+                if (workloadScan.identityConflict)
+                  return <span>Conflicting workload identity</span>;
                 const cveIds = openCves(workloadScan);
                 return (
                   cveIds.length > 0 && (
