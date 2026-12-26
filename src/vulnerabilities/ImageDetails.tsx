@@ -180,15 +180,18 @@ function ImageWorkloads(props: Readonly<{ workloads: ImageWorkload[]; cluster: s
         {
           header: 'Workload',
           // Headlamp names the routes of its resource pages after their kind
-          cell: workload => (
-            <HeadlampLink
-              routeName={workload.kind}
-              params={{ namespace: workload.namespace, name: workload.name }}
-              activeCluster={cluster}
-            >
-              {workload.name}
-            </HeadlampLink>
-          ),
+          cell: workload =>
+            workload.identityConflict ? (
+              <span>Conflicting workload identity</span>
+            ) : (
+              <HeadlampLink
+                routeName={workload.kind}
+                params={{ namespace: workload.namespace, name: workload.name }}
+                activeCluster={cluster}
+              >
+                {workload.name}
+              </HeadlampLink>
+            ),
         },
         { header: 'Kind', cell: workload => workload.kind },
         { header: 'Namespace', cell: workload => workload.namespace },

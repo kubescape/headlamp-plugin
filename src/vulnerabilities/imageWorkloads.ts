@@ -7,6 +7,7 @@ import { workloadIdentity } from '../common/workloadIdentity';
 import { getScanTime } from './reportTimestamp';
 
 export interface ImageWorkload {
+  identityConflict: boolean;
   kind: string;
   name: string;
   namespace: string;
@@ -44,6 +45,7 @@ export async function fetchImageWorkloads(
     .map((summary: any): ImageWorkload => {
       const identity = workloadIdentity(summary.metadata);
       return {
+        identityConflict: identity.conflict,
         kind: identity.kind ?? '',
         name: identity.name ?? summary.metadata.name,
         namespace: identity.namespace ?? summary.metadata.namespace,

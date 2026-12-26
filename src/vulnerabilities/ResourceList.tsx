@@ -25,7 +25,10 @@ export default function WorkloadScanListView(
 ) {
   const { workloadScans } = props;
   const clusters = useHLSelectedClusters();
-  const kinds = useMemo(() => (workloadScans ?? []).map(w => w.kind), [workloadScans]);
+  const kinds = useMemo(
+    () => (workloadScans ?? []).filter(w => !w.identityConflict).map(w => w.kind),
+    [workloadScans]
+  );
   const { exceptions, reload } = useSecurityExceptions(clusters, kinds);
   const [accepting, setAccepting] = useState<{ workloadScan: WorkloadScan; cveIds: string[] }>();
 

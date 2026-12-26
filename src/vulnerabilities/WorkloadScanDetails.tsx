@@ -125,7 +125,10 @@ function WorkloadVulnerabilities(
     }),
     [identity, summary]
   );
-  const { exceptions, reload } = useSecurityExceptions([cluster ?? ''], [workload.kind]);
+  const { exceptions, reload } = useSecurityExceptions(
+    identity.conflict ? [] : [cluster ?? ''],
+    identity.conflict ? [] : [workload.kind]
+  );
   const exceptionData = identity.conflict ? undefined : exceptions.get(cluster ?? '');
   const [accepting, setAccepting] = useState(false);
   const versionSettings = useImageVersionSettings();
