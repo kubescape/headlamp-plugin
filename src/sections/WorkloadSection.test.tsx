@@ -68,16 +68,16 @@ afterEach(() => {
 });
 
 it('finds a long dotted workload summary using its authoritative identity', async () => {
-  mocks.fetch.mockResolvedValue(stored(longName, 'deployment.workload-app-hash'));
-  mocks.list.mockResolvedValue({ items: [stored(longName, 'deployment.workload-app-hash')] });
+  const key = `deployment.${longName}-app-89b142f66329317a`;
+  mocks.fetch.mockResolvedValue(stored(longName, key));
   vi.stubGlobal('crypto', {});
   renderWorkload(longName);
   await waitFor(() => expect(screen.getByText('Vulnerabilities / app')).toBeTruthy(), {
     timeout: 400,
   });
-  expect(screen.getByText('Vulnerabilities / app').getAttribute('href')).toBe(
-    '/shop/deployment.workload-app-hash'
-  );
+  expect(mocks.fetch).toHaveBeenCalledWith(key, 'shop', 'cluster-a', expect.anything());
+  expect(screen.getByText('Vulnerabilities / app').getAttribute('href')).toBe(`/shop/${key}`);
+  expect(mocks.list).not.toHaveBeenCalled();
 });
 
 it('continues to find a legacy short workload summary', async () => {
@@ -114,18 +114,23 @@ it('shows failed reads alongside available summaries and omits unscanned contain
   expect(screen.queryByText(/unscanned/)).toBeNull();
 });
 
-it('reports a list error when the browser cannot compute the summary name', async () => {
+it('omits an unscanned long workload when listing is unavailable', async () => {
   vi.stubGlobal('crypto', {});
   mocks.list.mockRejectedValue({ status: 403 });
+  mocks.fetch.mockRejectedValue({ status: 404 });
   renderWorkload(longName);
-  expect(await screen.findByText(/Could not load vulnerability reports for app/)).toBeTruthy();
+  await waitFor(() => expect(mocks.fetch).toHaveBeenCalled());
+  await act(async () => {});
+  expect(screen.queryByText(/Could not load vulnerability reports/)).toBeNull();
+  expect(screen.queryByText('Vulnerabilities / app')).toBeNull();
+  expect(mocks.list).not.toHaveBeenCalled();
 });
 
-it('reports a denied named read instead of linking to a list-only summary', async () => {
+it('reports a denied named read without Web Crypto', async () => {
   vi.stubGlobal('crypto', {});
-  mocks.list.mockResolvedValue({ items: [stored(longName, 'deployment.workload-app-hash')] });
   mocks.fetch.mockRejectedValue({ status: 403 });
   renderWorkload(longName);
   expect(await screen.findByText(/Could not load vulnerability reports for app/)).toBeTruthy();
   expect(screen.queryByText('Vulnerabilities / app')).toBeNull();
+  expect(mocks.list).not.toHaveBeenCalled();
 });
