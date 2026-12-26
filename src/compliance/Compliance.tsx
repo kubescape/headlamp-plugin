@@ -8,7 +8,16 @@ import {
   SectionBox,
   Tabs as HeadlampTabs,
 } from '@kinvolk/headlamp-plugin/lib/CommonComponents';
-import { Box, Button, FormControlLabel, Stack, Switch, Tooltip, Typography } from '@mui/material';
+import {
+  Alert,
+  Box,
+  Button,
+  FormControlLabel,
+  Stack,
+  Switch,
+  Tooltip,
+  Typography,
+} from '@mui/material';
 import React, { useEffect, useRef, useState } from 'react';
 import { getAllowedNamespaces, isAllowedNamespaceUpdated } from '../common/clusterContext';
 import { KubescapeConfig, kubescapeConfigStore } from '../common/config-store';
@@ -83,6 +92,7 @@ export default function ComplianceView(): JSX.Element {
   const [workloadScanData, setWorkloadScanData] = useState<
     WorkloadConfigurationScanSummary[] | null
   >(null);
+  const [unverified, setUnverified] = useState<string[]>([]);
   const [loading, setLoading] = useState<boolean>(false);
   const [progressMessage, setProgressMessage] = useState('Reading Kubescape scans');
 
@@ -109,7 +119,8 @@ export default function ComplianceView(): JSX.Element {
         kubescapeConfig,
         continueReading,
         setLoading,
-        setProgressMessage
+        setProgressMessage,
+        setUnverified
       );
 
       await fetchCustomFrameworks(controls, setCustomFrameworks);
@@ -130,7 +141,7 @@ export default function ComplianceView(): JSX.Element {
     continueReading.current = true;
     await handleQueryTasks(configurationScanContext.queryTasks, continueReading, setLoading);
 
-    await applySecurityExceptions(clusters);
+    setUnverified(await applySecurityExceptions(clusters));
     setWorkloadScanData([...configurationScanContext.workloadScans]);
   }
 
@@ -145,7 +156,8 @@ export default function ComplianceView(): JSX.Element {
         kubescapeConfig,
         continueReading,
         setLoading,
-        setProgressMessage
+        setProgressMessage,
+        setUnverified
       )
     );
   }
@@ -204,6 +216,7 @@ export default function ComplianceView(): JSX.Element {
 
       {!loading && workloadScanData && (
         <>
+          <UnverifiedExclusions clusters={unverified} />
           <Stack direction="row" spacing={1}>
             <FormControlLabel
               checked={isFailedControlSwitchChecked}
@@ -504,6 +517,16 @@ async function fetchCustomFrameworks(
   setCustomFrameworks(customFrameworks);
 }
 
+export function UnverifiedExclusions({ clusters }: Readonly<{ clusters: string[] }>) {
+  if (!clusters.length) return null;
+  return (
+    <Alert severity="warning">
+      Could not verify all exclusions for {clusters.join(', ')}. Some excluded checks may appear as
+      failed.
+    </Alert>
+  );
+}
+
 /**
  * Reads the configuration scans of the clusters into the cache, which other pages share, and
  * applies the security exceptions to them.
@@ -515,25 +538,27 @@ export async function readConfigurationScans(
   kubescapeConfig: KubescapeConfig,
   continueReading: React.MutableRefObject<boolean>,
   setLoading: (loading: boolean) => void,
-  setProgressMessage: React.Dispatch<React.SetStateAction<string>>
+  setProgressMessage: React.Dispatch<React.SetStateAction<string>>,
+  onUnverified: (clusters: string[]) => void
 ): Promise<WorkloadConfigurationScanSummary[]> {
   initQueryTasks(clusters, setProgressMessage, kubescapeConfig);
   await handleQueryTasks(configurationScanContext.queryTasks, continueReading, setLoading);
-  await applySecurityExceptions(clusters);
+  onUnverified(await applySecurityExceptions(clusters));
   return [...configurationScanContext.workloadScans];
 }
 
 // Marks the scans that SecurityExceptions apply to. Exceptions only apply to scans from the
 // cluster they are defined in. Where the scanners do not apply them, the plugin does.
 async function applySecurityExceptions(clusters: string[]) {
-  await Promise.all(
+  const statuses = await Promise.all(
     clusters.map(async cluster => {
       const clusterScans = configurationScanContext.workloadScans.filter(
         scan => scan.metadata.cluster === cluster
       );
-      await applyClusterExceptions(cluster, clusterScans);
+      return applyClusterExceptions(cluster, clusterScans);
     })
   );
+  return clusters.filter((_, index) => statuses[index] !== 'complete');
 }
 
 export async function applyClusterExceptions(cluster: string, scans: ConfigurationScan[]) {

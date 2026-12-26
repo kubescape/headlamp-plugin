@@ -109,6 +109,7 @@ beforeEach(() => {
 
 it('shows and applies exceptions to the scans read with "More scans"', async () => {
   let resolveFirstPage: (page: unknown) => void = () => {};
+  let exceptionsAvailable = false;
   mocks.request.mockImplementation(async (url: string) => {
     if (url.includes('/workloadconfigurationscansummaries?')) {
       if (url.includes('continue=page-2')) {
@@ -117,6 +118,7 @@ it('shows and applies exceptions to the scans read with "More scans"', async () 
       return new Promise(resolve => (resolveFirstPage = resolve));
     }
     if (url === '/apis/kubescape.io/v1beta1/securityexceptions') {
+      if (!exceptionsAvailable) throw { status: 503 };
       const resourceLevelException = {
         kind: 'SecurityException',
         metadata: { name: 'exempt-billing', namespace: 'billing' },
@@ -136,10 +138,13 @@ it('shows and applies exceptions to the scans read with "More scans"', async () 
   });
   expect(await screen.findByText(/1 total checks, .* excluding 0 resources/)).toBeTruthy();
 
+  expect(screen.getByRole('alert').textContent).toMatch(/exclusions.*cluster-a/i);
+  exceptionsAvailable = true;
   fireEvent.click(screen.getByRole('button', { name: 'More scans' }));
 
   expect(await screen.findByText(/2 total checks, .* excluding 1 resources/)).toBeTruthy();
   expect(screen.queryByRole('button', { name: 'More scans' })).toBeNull();
+  expect(screen.queryByRole('alert')).toBeNull();
 });
 
 it('uses the exceptions that the scanner applied when risk acceptance is enabled', async () => {
