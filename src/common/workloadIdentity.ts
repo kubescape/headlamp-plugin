@@ -12,12 +12,26 @@ export function workloadIdentity(metadata?: Metadata) {
   const annotations = metadata?.annotations ?? {};
   const wlid = parseWlid(annotations['kubescape.io/wlid'] ?? '');
   const labelKind = labels['kubescape.io/workload-kind'];
+  const labelNamespace = labels['kubescape.io/workload-namespace'];
+  const labelName = labels['kubescape.io/workload-name'];
+  const labelContainer = labels['kubescape.io/workload-container-name'];
+  const container = annotations['kubescape.io/workload-container-name'];
+  const namespace = wlid?.namespace ?? labelNamespace ?? metadata?.namespace;
+  // Missing labels are expected on long names. Contradictory values are
+  // still useful for display, but cannot identify an exception subject.
+  const conflict = Boolean(
+    (wlid &&
+      ((labelKind && labelKind.toLowerCase() !== wlid.kind) ||
+        (labelName && labelName !== wlid.name) ||
+        (labelNamespace && labelNamespace !== wlid.namespace))) ||
+      (metadata?.namespace && metadata.namespace !== namespace) ||
+      (container && labelContainer && container !== labelContainer)
+  );
   return {
+    conflict,
     kind: wlid ? (labelKind?.toLowerCase() === wlid.kind ? labelKind : wlid.kind) : labelKind,
-    name: wlid?.name ?? labels['kubescape.io/workload-name'],
-    namespace: wlid?.namespace ?? labels['kubescape.io/workload-namespace'] ?? metadata?.namespace,
-    container:
-      annotations['kubescape.io/workload-container-name'] ??
-      labels['kubescape.io/workload-container-name'],
+    name: wlid?.name ?? labelName,
+    namespace,
+    container: container ?? labelContainer,
   };
 }

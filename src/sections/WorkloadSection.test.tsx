@@ -134,3 +134,24 @@ it('reports a denied named read without Web Crypto', async () => {
   expect(screen.queryByText('Vulnerabilities / app')).toBeNull();
   expect(mocks.list).not.toHaveBeenCalled();
 });
+
+it('shows a ready report while another container waits for its alternate key', async () => {
+  let finish!: () => void;
+  const waiting = new Promise<void>(resolve => {
+    finish = resolve;
+  });
+  mocks.fetch.mockImplementation(async (key: string) => {
+    if (key === 'deployment-web-app') return stored('web', key);
+    if (key.startsWith('deployment.')) {
+      await waiting;
+      throw { status: 403 };
+    }
+    throw { status: 404 };
+  });
+  renderWorkload('web', ['side-car', 'app']);
+  await waitFor(() => expect(mocks.fetch).toHaveBeenCalledTimes(3));
+  expect(screen.getByText('Vulnerabilities / app')).toBeTruthy();
+  await act(async () => finish());
+  expect(await screen.findByText(/Could not load vulnerability reports for side-car/)).toBeTruthy();
+  expect(screen.getByText('Vulnerabilities / app')).toBeTruthy();
+});

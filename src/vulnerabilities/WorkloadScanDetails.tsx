@@ -126,7 +126,7 @@ function WorkloadVulnerabilities(
     [identity, summary]
   );
   const { exceptions, reload } = useSecurityExceptions([cluster ?? ''], [workload.kind]);
-  const exceptionData = exceptions.get(cluster ?? '');
+  const exceptionData = identity.conflict ? undefined : exceptions.get(cluster ?? '');
   const [accepting, setAccepting] = useState(false);
   const versionSettings = useImageVersionSettings();
   const imageVersion = useImageVersion(
@@ -190,7 +190,13 @@ function WorkloadVulnerabilities(
   return (
     <>
       <SectionBox title="Vulnerabilities" backLink>
-        {(scanActions || openCves.length > 0) && (
+        {identity.conflict && (
+          <div role="alert">
+            This report has conflicting workload metadata. Rescans and exception actions are
+            unavailable.
+          </div>
+        )}
+        {!identity.conflict && (scanActions || openCves.length > 0) && (
           <Stack direction="row" spacing={1} sx={{ mb: 1 }}>
             {scanActions}
             {openCves.length > 0 && (
@@ -262,6 +268,7 @@ function WorkloadVulnerabilities(
         {manifestAll && (
           <Matches
             findings={findings}
+            identityConflict={identity.conflict}
             relevant={manifestRelevant}
             workloadName={workload.name}
             workloadNamespace={workload.namespace}
@@ -273,7 +280,7 @@ function WorkloadVulnerabilities(
         )}
       </SectionBox>
 
-      {accepting && (
+      {!identity.conflict && accepting && (
         <GuidedVulnerabilityExceptionForm
           acceptRisk
           cveIds={openCves}
@@ -302,6 +309,7 @@ function findingId(finding: Finding) {
 function Matches(
   props: Readonly<{
     findings: Finding[];
+    identityConflict: boolean;
     relevant: VulnerabilityManifest | null;
     workloadName: string;
     workloadNamespace: string;
@@ -313,6 +321,7 @@ function Matches(
 ) {
   const {
     findings,
+    identityConflict,
     relevant,
     workloadName,
     workloadNamespace,
@@ -480,15 +489,16 @@ function Matches(
             header: '',
             accessorFn: () => '',
             // rendered for the rows on the page only
-            Cell: ({ row }: any) => (
-              <PermittedIconButton
-                check={createExceptionCheck(workloadNamespace)}
-                title="Create Vulnerability Exception"
-                onClick={() => setSelectedCve(row.original.vulnerability.id)}
-              >
-                <Icon icon="mdi:shield-plus-outline" />
-              </PermittedIconButton>
-            ),
+            Cell: ({ row }: any) =>
+              !identityConflict && (
+                <PermittedIconButton
+                  check={createExceptionCheck(workloadNamespace)}
+                  title="Create Vulnerability Exception"
+                  onClick={() => setSelectedCve(row.original.vulnerability.id)}
+                >
+                  <Icon icon="mdi:shield-plus-outline" />
+                </PermittedIconButton>
+              ),
             gridTemplate: 'min-content',
           },
         ]}
@@ -500,9 +510,10 @@ function Matches(
             },
           ],
         }}
-        enableRowSelection
+        enableRowSelection={!identityConflict}
         getRowId={findingId}
         renderRowSelectionToolbar={({ table }) => {
+          if (identityConflict) return null;
           const selected = [
             ...new Set(table.getSelectedRowModel().rows.map(row => row.original.vulnerability.id)),
           ];
@@ -525,7 +536,7 @@ function Matches(
         }}
       />
 
-      {acceptedCves && (
+      {!identityConflict && acceptedCves && (
         <GuidedVulnerabilityExceptionForm
           acceptRisk
           cveIds={acceptedCves}
@@ -542,7 +553,7 @@ function Matches(
         />
       )}
 
-      {selectedCve && (
+      {!identityConflict && selectedCve && (
         <GuidedVulnerabilityExceptionForm
           cveIds={[selectedCve]}
           imageRef={imageRef}

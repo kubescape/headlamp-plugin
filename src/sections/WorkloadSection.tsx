@@ -104,7 +104,11 @@ function ScanResults(props: Readonly<{ resource: KubeObject; workload: WorkloadR
     let active = true;
     setVulnerabilityScans(null);
     // A container that has not been scanned yet has no summary; show the ones that exist.
-    fetchVulnerabilitySummaries(workload, containerNames, namespace, resource.cluster).then(
+    void fetchVulnerabilitySummaries(
+      workload,
+      containerNames,
+      namespace,
+      resource.cluster,
       results => {
         if (active) setVulnerabilityScans(results);
       }
