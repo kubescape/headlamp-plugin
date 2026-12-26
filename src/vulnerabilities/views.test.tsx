@@ -964,3 +964,45 @@ it('opens the CVE report and its exception form in the workload’s cluster', as
     '/cluster-b/workload/workloads/workload-123'
   );
 });
+
+it('keeps a host summary actionable in the storage namespace, unlike a deployment in host', () => {
+  const item = summary();
+  item.metadata.namespace = 'custom-storage';
+  item.metadata.labels['kubescape.io/workload-namespace'] = 'host';
+  item.metadata.labels['kubescape.io/workload-name'] = 'node.a';
+  const image = toImageScan(manifest());
+  const scan = (kind: string) => {
+    item.metadata.labels['kubescape.io/workload-kind'] = kind;
+    item.metadata.annotations[
+      'kubescape.io/wlid'
+    ] = `wlid://cluster-test/namespace-host/${kind}-node.a`;
+    return toWorkloadScan(item, new Map([[getImageScanKey(image), image]]));
+  };
+  expect(scan('deployment').identityConflict).toBe(true);
+  const host = scan('host');
+  expect(host.identityConflict).toBe(false);
+  expect(host.namespace).toBe('custom-storage');
+  render(<ResourceList workloadScans={[host]} />);
+  expect(screen.getByRole('button', { name: /Accept the risk/ })).toBeTruthy();
+});
+
+it('keeps the image findings link without linking to a disputed workload', async () => {
+  let receive: (item: any) => void = () => {};
+  mocks.imageGet.mockImplementation((callback: typeof receive) => {
+    receive = callback;
+  });
+  const item = summary();
+  item.metadata.annotations['kubescape.io/wlid'] =
+    'wlid://cluster-prod/namespace-workloads/deployment-other';
+  mocks.request.mockImplementation(async (url: string) => ({
+    items: url.includes('vulnerabilitymanifestsummaries?labelSelector=') ? [item] : [],
+  }));
+  render(<ImageDetails />);
+  const report = manifest();
+  report.metadata.labels = { 'kubescape.io/image-id': 'example' };
+  await act(async () => receive({ metadata: report.metadata, jsonData: report }));
+  const findings = await screen.findByText('Findings', { selector: 'a' });
+  expect(findings.getAttribute('href')).toBe('/cluster-a/workload/workloads/workload-123');
+  expect(screen.queryByText('other', { selector: 'a' })).toBeNull();
+  expect(screen.getByText(/conflicting workload identity/i)).toBeTruthy();
+});

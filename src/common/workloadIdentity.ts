@@ -17,6 +17,9 @@ export function workloadIdentity(metadata?: Metadata) {
   const labelContainer = labels['kubescape.io/workload-container-name'];
   const container = annotations['kubescape.io/workload-container-name'];
   const namespace = wlid?.namespace ?? labelNamespace ?? metadata?.namespace;
+  // Kubevuln stores host summaries in its own namespace. Only the host
+  // kind uses a synthetic namespace, not every object in a namespace named host.
+  const host = wlid?.kind === 'host' && wlid.namespace === 'host';
   // Missing labels are expected on long names. Contradictory values are
   // still useful for display, but cannot identify an exception subject.
   const conflict = Boolean(
@@ -24,7 +27,7 @@ export function workloadIdentity(metadata?: Metadata) {
       ((labelKind && labelKind.toLowerCase() !== wlid.kind) ||
         (labelName && labelName !== wlid.name) ||
         (labelNamespace && labelNamespace !== wlid.namespace))) ||
-      (metadata?.namespace && metadata.namespace !== namespace) ||
+      (!host && metadata?.namespace && metadata.namespace !== namespace) ||
       (container && labelContainer && container !== labelContainer)
   );
   return {
