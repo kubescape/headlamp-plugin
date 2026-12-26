@@ -57,8 +57,13 @@ function ConfigurationDetails({
       .then(async (result: WorkloadConfigurationScan) => {
         if (result && !cancelled) {
           result.metadata.cluster = cluster;
-          await applyClusterExceptions(cluster, [result]);
+          const complete = await applyClusterExceptions(cluster, [result]);
           if (cancelled) return;
+          if (!complete) {
+            setConfigurationScan(null);
+            setError('Could not load the security exceptions for this scan.');
+            return;
+          }
           setError('');
           setConfigurationScan(result);
         }

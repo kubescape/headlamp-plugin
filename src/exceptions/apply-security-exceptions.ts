@@ -18,6 +18,7 @@ type AnySecurityException = SecurityException | ClusterSecurityException;
 type LabelSelector = NonNullable<SecurityExceptionMatchSpec['objectSelector']>;
 
 export type SecurityExceptionData = {
+  incomplete?: boolean;
   namespaced: SecurityException[];
   cluster: ClusterSecurityException[];
   namespaceLabelsByName: Map<string, Record<string, string>>;
@@ -68,7 +69,8 @@ export function formatLabelSelector(selector: LabelSelector): string {
 async function fetchObjectSelectorMatches(
   exceptions: AnySecurityException[],
   workloadKinds: string[],
-  opts: { cluster?: string }
+  opts: { cluster?: string },
+  onError: () => { items: never[] }
 ): Promise<Map<AnySecurityException, Set<string>>> {
   const matches = new Map<AnySecurityException, Set<string>>();
 
@@ -96,7 +98,7 @@ async function fetchObjectSelectorMatches(
             const list = await request(
               `${prefix}${namespacePath}/${plural}?${query.toString()}`,
               opts
-            ).catch(() => ({ items: [] }));
+            ).catch(onError);
             for (const item of list.items ?? []) {
               selected.add(workloadKey(kind, item.metadata.namespace, item.metadata.name));
             }
@@ -119,18 +121,30 @@ export async function fetchSecurityExceptions(
   kinds: string[] = []
 ): Promise<SecurityExceptionData> {
   const opts = cluster ? { cluster } : {};
+  let incomplete = false;
+  const unavailable = () => {
+    incomplete = true;
+    return { items: [] };
+  };
+  // Exception CRDs are optional. A transient error, unlike a missing CRD,
+  // leaves the client unable to tell whether an exclusion still applies.
+  const readExceptions = (resource: string) =>
+    request('/apis/kubescape.io/v1beta1/' + resource, opts).catch(error =>
+      error?.status === 404 ? { items: [] } : unavailable()
+    );
   const [nsList, clList, nsObjs] = await Promise.all([
-    request('/apis/kubescape.io/v1beta1/securityexceptions', opts).catch(() => ({ items: [] })),
-    request('/apis/kubescape.io/v1beta1/clustersecurityexceptions', opts).catch(() => ({
-      items: [],
-    })),
-    request('/api/v1/namespaces', opts).catch(() => ({ items: [] })),
+    readExceptions('securityexceptions'),
+    readExceptions('clustersecurityexceptions'),
+    request('/api/v1/namespaces', opts).catch(() => undefined),
   ]);
   const namespaceLabelsByName = new Map<string, Record<string, string>>(
-    (nsObjs.items ?? []).map((ns: any) => [ns.metadata.name, ns.metadata.labels ?? {}])
+    (nsObjs?.items ?? []).map((ns: any) => [ns.metadata.name, ns.metadata.labels ?? {}])
   );
   const namespaced: SecurityException[] = nsList.items ?? [];
   const clusterExceptions: ClusterSecurityException[] = clList.items ?? [];
+  if (!nsObjs && clusterExceptions.some(ex => ex.spec.match?.namespaceSelector)) {
+    incomplete = true;
+  }
 
   const workloadKinds = [
     ...new Set([
@@ -141,10 +155,12 @@ export async function fetchSecurityExceptions(
   const objectSelectorMatches = await fetchObjectSelectorMatches(
     [...namespaced, ...clusterExceptions],
     workloadKinds,
-    opts
+    opts,
+    unavailable
   );
 
   return {
+    incomplete,
     namespaced,
     cluster: clusterExceptions,
     namespaceLabelsByName,

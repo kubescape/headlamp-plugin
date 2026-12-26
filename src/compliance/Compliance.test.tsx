@@ -253,9 +253,12 @@ it('rechecks exceptions when a failed control is reported by an external rescan'
   Object.assign(cached.metadata, { cluster: 'cluster-a' });
   Object.assign(cached.spec.controls['C-0001'], { exceptedByPolicy: true });
   configurationScanContext.workloadScans = [cached as any];
+  let status = 200;
   let active = true;
   mocks.request.mockImplementation(async (url: string) => {
-    if (active && url === '/apis/kubescape.io/v1beta1/securityexceptions') {
+    if (url === '/apis/kubescape.io/v1beta1/securityexceptions') {
+      if (status !== 200) throw { status };
+      if (!active) return { items: [] };
       return {
         items: [
           {
@@ -271,8 +274,24 @@ it('rechecks exceptions when a failed control is reported by an external rescan'
   mocks.fetchObject.mockImplementation(async () => scan('shop', 'web'));
   render(<WorkloadDetails />);
   expect(await screen.findByText(/Failed 0, Passed 0, Skipped 0, Excluded 1/)).toBeTruthy();
-  active = false;
   const [, notify] = mocks.stream.mock.calls[0];
-  await act(async () => notify({ type: 'MODIFIED', object: { metadata: cached.metadata } }));
-  expect(screen.getByText(/Failed 1, Passed 0, Skipped 0, Excluded 0/)).toBeTruthy();
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    status = 503;
+    await act(async () => notify({ type: 'MODIFIED', object: { metadata: cached.metadata } }));
+    expect(screen.queryByText(/Failed 1/)).toBeNull();
+    expect(screen.getByRole('alert').textContent).toMatch(/could not load/i);
+    status = 200;
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByText(/Excluded 1/)).toBeTruthy();
+    active = false;
+    await act(async () => notify({ type: 'MODIFIED', object: { metadata: cached.metadata } }));
+    expect(screen.getByText(/Failed 1, Passed 0, Skipped 0, Excluded 0/)).toBeTruthy();
+    // A missing exception CRD is a supported cluster configuration.
+    status = 404;
+    await act(async () => notify({ type: 'MODIFIED', object: { metadata: cached.metadata } }));
+    expect(screen.getByText(/Failed 1, Passed 0, Skipped 0, Excluded 0/)).toBeTruthy();
+  } finally {
+    log.mockRestore();
+  }
 });

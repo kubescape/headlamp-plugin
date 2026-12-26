@@ -84,7 +84,7 @@ function VulnerabilityDetails({
       try {
         const result = await fetchVulnerabilityManifest(name, namespace, cluster);
         if (cancelled) return;
-        setLatest(result);
+        setLatest(previous => watchLocations(previous, result));
         if (!result.failed) {
           setReports(result);
           setError('');
@@ -633,6 +633,28 @@ type WorkloadReports = {
 };
 
 type ReportRef = { name: string; namespace?: string };
+
+// A transient read error can occur before we rediscover the operator
+// namespace. Keep that watch for the same reference only. Displayed results
+// always come from the separate, consistent set in reports.
+function watchLocations(previous: WorkloadReports | undefined, next: WorkloadReports) {
+  if (!previous || !next.failed) return next;
+  const location = (key: 'all' | 'relevant') => {
+    const ref = next.summary.spec.vulnerabilitiesRef?.[key];
+    const old = previous.summary.spec.vulnerabilitiesRef?.[key];
+    if (
+      next[key] ||
+      !ref?.name ||
+      !old ||
+      ref.name !== old.name ||
+      getManifestNamespace(ref) !== getManifestNamespace(old)
+    ) {
+      return next[key];
+    }
+    return previous[key];
+  };
+  return { ...next, all: location('all'), relevant: location('relevant') };
+}
 
 // A report can change without its summary changing. While it is pending,
 // listen in both namespaces the reader tried. Once found, follow its metadata.

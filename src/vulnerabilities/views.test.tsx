@@ -954,7 +954,8 @@ it('watches a pending report and ignores late responses from the previous cluste
 
 function notifyScan(metadata: { name: string; namespace: string }, type = 'MODIFIED') {
   const watch = mocks.stream.mock.calls.find(
-    ([url]) =>
+    ([url], index) =>
+      mocks.stream.mock.results[index].value.cancel.mock.calls.length === 0 &&
       url.includes('/namespaces/' + metadata.namespace + '/') &&
       new URLSearchParams(url.split('?')[1]).get('fieldSelector') ===
         'metadata.name=' + metadata.name
@@ -974,11 +975,13 @@ it.each(['all', 'relevant'] as const)(
     report.metadata.name = ref.name;
     report.metadata.namespace = 'operator';
     let available = false;
+    let unavailable = false;
     mocks.request.mockImplementation(async (url: string) => {
       if (url.includes('summaries/')) return s;
       if (url.startsWith('api/v1/pods?'))
         return { items: [{ metadata: { namespace: 'operator' } }] };
       if (!url.includes('vulnerabilitymanifests/')) return { items: [] };
+      if (unavailable) throw { status: 503 };
       if (available && url.includes('/namespaces/operator/')) return report;
       throw { status: 404 };
     });
@@ -993,7 +996,24 @@ it.each(['all', 'relevant'] as const)(
     await notifyScan(report.metadata, 'ADDED');
     expect(valueFor(label).textContent).toBe(T2);
     expect(mocks.stream.mock.results[original].value.cancel).toHaveBeenCalled();
-    window.sessionStorage.clear();
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.useFakeTimers();
+    try {
+      unavailable = true;
+      await notifyScan(report.metadata);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5000);
+      });
+      expect(screen.getByRole('alert').textContent).toMatch(/refresh/i);
+      // Recovery must still be possible from the operator watch alone.
+      unavailable = false;
+      await notifyScan(report.metadata);
+      expect(screen.queryByRole('alert')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+      log.mockRestore();
+      window.sessionStorage.clear();
+    }
   }
 );
 
