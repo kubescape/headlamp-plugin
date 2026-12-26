@@ -992,13 +992,21 @@ it.each(['all', 'relevant'] as const)(
       url.includes('/namespaces/' + ref.namespace + '/')
     );
     expect(original).toBeGreaterThanOrEqual(0);
-    available = true;
-    await notifyScan(report.metadata, 'ADDED');
-    expect(valueFor(label).textContent).toBe(T2);
-    expect(mocks.stream.mock.results[original].value.cancel).toHaveBeenCalled();
     const log = vi.spyOn(console, 'error').mockImplementation(() => {});
     vi.useFakeTimers();
     try {
+      // A failed refresh cannot rediscover the operator namespace.
+      unavailable = true;
+      await notifyScan(s.metadata);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5000);
+      });
+      expect(screen.getByRole('alert').textContent).toMatch(/refresh/i);
+      unavailable = false;
+      available = true;
+      await notifyScan(report.metadata, 'ADDED');
+      expect(valueFor(label).textContent).toBe(T2);
+      expect(mocks.stream.mock.results[original].value.cancel).toHaveBeenCalled();
       unavailable = true;
       await notifyScan(report.metadata);
       await act(async () => {
@@ -1016,6 +1024,40 @@ it.each(['all', 'relevant'] as const)(
     }
   }
 );
+
+it('watches a missing image at its reference when the relevant report read fails', async () => {
+  window.sessionStorage.clear();
+  const s = summary();
+  let phase = 'initial';
+  mocks.request.mockImplementation(async (url: string) => {
+    if (url.includes('summaries/')) return s;
+    if (url.startsWith('api/v1/pods?')) return { items: [{ metadata: { namespace: 'operator' } }] };
+    if (!url.includes('vulnerabilitymanifests/')) return { items: [] };
+    const image = url.endsWith('/image-123');
+    if (phase === 'error') throw { status: image ? 404 : 503 };
+    const report = manifest(phase === 'initial' ? T1 : T2);
+    const ref = s.spec.vulnerabilitiesRef[image ? 'all' : 'relevant']!;
+    report.metadata.name = ref.name;
+    report.metadata.namespace = image && phase === 'initial' ? 'operator' : ref.namespace;
+    if (!url.includes('/namespaces/' + report.metadata.namespace + '/')) throw { status: 404 };
+    return report;
+  });
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    render(<WorkloadDetails />);
+    await waitFor(() => expect(valueFor('Image last evaluated').textContent).toBe(T1));
+    phase = 'error';
+    await notifyScan(s.metadata);
+    expect(screen.getByRole('alert').textContent).toMatch(/refresh/i);
+    phase = 'recovered';
+    await notifyScan({ name: 'image-123', namespace: 'reports' }, 'ADDED');
+    expect(valueFor('Image last evaluated').textContent).toBe(T2);
+    expect(screen.queryByRole('alert')).toBeNull();
+  } finally {
+    log.mockRestore();
+    window.sessionStorage.clear();
+  }
+});
 
 it.each(['summary', 'image', 'relevant'])(
   'keeps the previous results read-only and retries a failed %s refresh',

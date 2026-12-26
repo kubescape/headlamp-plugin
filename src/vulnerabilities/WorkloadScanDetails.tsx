@@ -85,14 +85,14 @@ function VulnerabilityDetails({
         const result = await fetchVulnerabilityManifest(name, namespace, cluster);
         if (cancelled) return;
         setLatest(previous => watchLocations(previous, result));
-        if (!result.failed) {
+        if (!result.failed.size) {
           setReports(result);
           setError('');
           return;
         }
         // On first load show the available reports. On refresh keep the entire
         // previous set so a changed summary never gets an older report.
-        setReports(previous => (previous && !previous.failed ? previous : result));
+        setReports(previous => (previous && !previous.failed.size ? previous : result));
       } catch (error: any) {
         if (cancelled) return;
         if (error?.status === 404) {
@@ -624,12 +624,14 @@ function Matches(
   );
 }
 
+type ReportKind = 'all' | 'relevant';
+
 type WorkloadReports = {
   summary: VulnerabilityManifestSummary;
   all: VulnerabilityManifest | null;
   relevant: VulnerabilityManifest | null;
   fallbackNamespace?: string;
-  failed: boolean;
+  failed: Set<ReportKind>;
 };
 
 type ReportRef = { name: string; namespace?: string };
@@ -638,12 +640,12 @@ type ReportRef = { name: string; namespace?: string };
 // namespace. Keep that watch for the same reference only. Displayed results
 // always come from the separate, consistent set in reports.
 function watchLocations(previous: WorkloadReports | undefined, next: WorkloadReports) {
-  if (!previous || !next.failed) return next;
-  const location = (key: 'all' | 'relevant') => {
+  if (!previous || !next.failed.size) return next;
+  const location = (key: ReportKind) => {
     const ref = next.summary.spec.vulnerabilitiesRef?.[key];
     const old = previous.summary.spec.vulnerabilitiesRef?.[key];
     if (
-      next[key] ||
+      !next.failed.has(key) ||
       !ref?.name ||
       !old ||
       ref.name !== old.name ||
@@ -653,7 +655,12 @@ function watchLocations(previous: WorkloadReports | undefined, next: WorkloadRep
     }
     return previous[key];
   };
-  return { ...next, all: location('all'), relevant: location('relevant') };
+  return {
+    ...next,
+    fallbackNamespace: next.fallbackNamespace ?? previous.fallbackNamespace,
+    all: location('all'),
+    relevant: location('relevant'),
+  };
 }
 
 // A report can change without its summary changing. While it is pending,
@@ -686,9 +693,10 @@ export async function fetchVulnerabilityManifest(
     { cluster }
   );
   let fallbackNamespace: string | undefined;
-  let failed = false;
+  const failed = new Set<ReportKind>();
 
-  async function getManifest(reference?: ReportRef): Promise<VulnerabilityManifest | null> {
+  async function getManifest(key: ReportKind): Promise<VulnerabilityManifest | null> {
+    const reference = summary.spec.vulnerabilitiesRef?.[key];
     if (!reference?.name) return null;
     const read = (namespace: string) =>
       request(
@@ -712,13 +720,13 @@ export async function fetchVulnerabilityManifest(
         return await read(fallbackNamespace);
       }
     } catch (error) {
-      failed = true;
+      failed.add(key);
       console.error(error);
     }
     return null;
   }
 
-  const all = await getManifest(summary.spec.vulnerabilitiesRef?.all);
-  const relevant = await getManifest(summary.spec.vulnerabilitiesRef?.relevant);
+  const all = await getManifest('all');
+  const relevant = await getManifest('relevant');
   return { summary, all, relevant, fallbackNamespace, failed };
 }

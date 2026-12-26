@@ -102,6 +102,7 @@ afterEach(cleanup);
 // each test installs Kubescape with other capabilities
 beforeEach(() => {
   clearClusterSetups();
+  mocks.request.mockReset().mockResolvedValue({ items: [] });
   mocks.fetchObject.mockReset();
   mocks.stream.mockReset().mockReturnValue({ cancel: vi.fn() });
 });
@@ -295,3 +296,27 @@ it('rechecks exceptions when a failed control is reported by an external rescan'
     log.mockRestore();
   }
 });
+
+it.each(['securityexceptions', 'clustersecurityexceptions'])(
+  'keeps the scan readable when access to %s is forbidden',
+  async resource => {
+    const result = scan('shop', 'web');
+    let forbidden = true;
+    mocks.fetchObject.mockImplementation(async () => scan('shop', 'web'));
+    mocks.request.mockImplementation(async (url: string) => {
+      if (forbidden && url.endsWith('/' + resource)) throw { status: 403 };
+      return { items: [] };
+    });
+    render(<WorkloadDetails />);
+    expect((await screen.findByRole('alert')).textContent).toMatch(/permission/i);
+    expect(screen.getByTestId('C-0001')).toBeTruthy();
+    const [, notify] = mocks.stream.mock.calls[0];
+    await act(async () => notify({ type: 'MODIFIED', object: result }));
+    expect(screen.getByRole('alert').textContent).toMatch(/permission/i);
+    expect(screen.getByTestId('C-0001')).toBeTruthy();
+    forbidden = false;
+    await act(async () => notify({ type: 'MODIFIED', object: result }));
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByText(/Failed 1, Passed 0, Skipped 0, Excluded 0/)).toBeTruthy();
+  }
+);

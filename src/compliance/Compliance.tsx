@@ -539,16 +539,16 @@ async function applySecurityExceptions(clusters: string[]) {
 export async function applyClusterExceptions(cluster: string, scans: ConfigurationScan[]) {
   if (scannersApplyExceptions(await readClusterSetup(cluster))) {
     markScannerExceptions(scans);
-    return true;
+    return 'complete';
   }
   const exceptions = await fetchSecurityExceptions(cluster, scans).catch(() => ({
-    incomplete: true,
+    incomplete: 'unavailable' as const,
     namespaced: [],
     cluster: [],
     namespaceLabelsByName: new Map(),
   }));
   applySecurityExceptionsToWorkloadScans(scans, exceptions);
-  return !exceptions.incomplete;
+  return exceptions.incomplete ?? 'complete';
 }
 
 function initQueryTasks(

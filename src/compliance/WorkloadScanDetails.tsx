@@ -57,14 +57,18 @@ function ConfigurationDetails({
       .then(async (result: WorkloadConfigurationScan) => {
         if (result && !cancelled) {
           result.metadata.cluster = cluster;
-          const complete = await applyClusterExceptions(cluster, [result]);
+          const status = await applyClusterExceptions(cluster, [result]);
           if (cancelled) return;
-          if (!complete) {
+          if (status === 'unavailable') {
             setConfigurationScan(null);
             setError('Could not load the security exceptions for this scan.');
             return;
           }
-          setError('');
+          setError(
+            status === 'forbidden'
+              ? 'Your permissions limit access to security exceptions. Results may omit exclusions.'
+              : ''
+          );
           setConfigurationScan(result);
         }
       })
@@ -96,6 +100,7 @@ function ConfigurationDetails({
 
   return (
     <>
+      {error && <Alert severity="warning">{error}</Alert>}
       <SectionBox title="Workload Configuration Scan" backLink>
         <NameValueTable
           rows={[
@@ -121,7 +126,7 @@ function ConfigurationDetails({
             },
             {
               name: 'Results',
-              value: getResults(configurationScan),
+              value: error ? 'Exception evaluation incomplete' : getResults(configurationScan),
             },
           ]}
         />
