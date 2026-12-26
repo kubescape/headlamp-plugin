@@ -20,6 +20,7 @@ export interface ImageScan {
 }
 
 export interface WorkloadScan {
+  identityConflict?: boolean;
   manifestName: string;
   name: string;
   kind: string;
@@ -147,7 +148,8 @@ export function toWorkloadScan(
   return {
     manifestName: summary.metadata.name,
     name: identity.name ?? '',
-    namespace: identity.namespace ?? '',
+    namespace: summary.metadata.namespace ?? identity.namespace ?? '',
+    identityConflict: identity.conflict,
     cluster,
     container: identity.container ?? '',
     kind: identity.kind ?? '',

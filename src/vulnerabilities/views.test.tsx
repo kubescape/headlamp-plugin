@@ -907,3 +907,36 @@ it('matches a workload-scoped exception to a long-name vulnerability summary', a
   render(<WorkloadDetails />);
   await waitFor(() => expect(screen.getByText('Accepted')).toBeTruthy());
 });
+
+it('shows findings without applying or creating exceptions for conflicting identities', async () => {
+  const item = summary();
+  item.metadata.annotations['kubescape.io/wlid'] =
+    'wlid://cluster-prod/namespace-workloads/deployment-other';
+  const exception = acceptance([{ id: 'CVE-1' }]);
+  exception.spec.match.resources = [{ kind: 'Deployment', name: 'other' }];
+  mocks.request.mockImplementation(async (url: string) => {
+    if (url.endsWith('/clustersecurityexceptions') || url === '/api/v1/namespaces')
+      return { items: [] };
+    if (url.endsWith('/securityexceptions')) return { items: [exception] };
+    return url.includes('summaries/') ? item : manifest();
+  });
+  render(<WorkloadDetails />);
+  expect(await screen.findByText('CVE-1')).toBeTruthy();
+  expect(screen.queryByText('Accepted')).toBeNull();
+  expect(
+    screen.queryByRole('button', { name: /Accept the risk|Create Vulnerability Exception|Rescan/ })
+  ).toBeNull();
+  expect(screen.getByText(/conflicting workload/i)).toBeTruthy();
+});
+
+it('keeps a report with mismatched namespaces visible without offering a scoped action', async () => {
+  const item = summary();
+  item.metadata.annotations['kubescape.io/wlid'] =
+    'wlid://cluster-prod/namespace-other/deployment-workload';
+  const image = toImageScan(manifest());
+  const scan = toWorkloadScan(item, new Map([[getImageScanKey(image), image]]));
+  render(<ResourceList workloadScans={[scan]} />);
+  expect(screen.getByText('workload')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: /Accept the risk/ })).toBeNull();
+  expect(scan.namespace).toBe('workloads');
+});

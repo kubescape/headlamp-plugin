@@ -129,16 +129,19 @@ function Workloads(props: Readonly<{ cve: string; workloads: WorkloadScan[] }>) 
           },
           {
             header: '',
-            accessorFn: (workload: WorkloadScan) => (
-              <PermittedIconButton
-                check={createExceptionCheck(workload.namespace)}
-                cluster={workload.cluster}
-                title="Create Security Exception"
-                onClick={() => setExceptionFormWorkload(workload)}
-              >
-                <Icon icon="mdi:shield-plus-outline" />
-              </PermittedIconButton>
-            ),
+            accessorFn: (workload: WorkloadScan) =>
+              workload.identityConflict ? (
+                <span>Conflicting workload identity</span>
+              ) : (
+                <PermittedIconButton
+                  check={createExceptionCheck(workload.namespace)}
+                  cluster={workload.cluster}
+                  title="Create Security Exception"
+                  onClick={() => setExceptionFormWorkload(workload)}
+                >
+                  <Icon icon="mdi:shield-plus-outline" />
+                </PermittedIconButton>
+              ),
             gridTemplate: 'auto',
           },
         ]}
