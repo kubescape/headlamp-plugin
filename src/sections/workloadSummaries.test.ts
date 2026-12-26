@@ -188,3 +188,15 @@ it('includes a long dotted workload whose name is present only in its WLID', () 
     summarizeWorkloads([item], []).vulnerabilities.get(`shop/pod/${name}`)?.containers[0].name
   ).toBe('pod.long-app-hash');
 });
+
+it('omits a conflicting report from both workloads’ totals', () => {
+  const item = vulnerabilitySummary('app', 1, 0);
+  const conflicting = {
+    ...item,
+    metadata: {
+      ...item.metadata,
+      annotations: { 'kubescape.io/wlid': 'wlid://cluster-prod/namespace-shop/deployment-other' },
+    },
+  };
+  expect(summarizeWorkloads([conflicting], []).vulnerabilities.size).toBe(0);
+});
