@@ -68,7 +68,7 @@ afterEach(() => {
 });
 
 it('finds a long dotted workload summary using its authoritative identity', async () => {
-  mocks.fetch.mockRejectedValue(new Error('404'));
+  mocks.fetch.mockResolvedValue(stored(longName, 'deployment.workload-app-hash'));
   mocks.list.mockResolvedValue({ items: [stored(longName, 'deployment.workload-app-hash')] });
   vi.stubGlobal('crypto', {});
   renderWorkload(longName);
@@ -119,4 +119,13 @@ it('reports a list error when the browser cannot compute the summary name', asyn
   mocks.list.mockRejectedValue({ status: 403 });
   renderWorkload(longName);
   expect(await screen.findByText(/Could not load vulnerability reports for app/)).toBeTruthy();
+});
+
+it('reports a denied named read instead of linking to a list-only summary', async () => {
+  vi.stubGlobal('crypto', {});
+  mocks.list.mockResolvedValue({ items: [stored(longName, 'deployment.workload-app-hash')] });
+  mocks.fetch.mockRejectedValue({ status: 403 });
+  renderWorkload(longName);
+  expect(await screen.findByText(/Could not load vulnerability reports for app/)).toBeTruthy();
+  expect(screen.queryByText('Vulnerabilities / app')).toBeNull();
 });
