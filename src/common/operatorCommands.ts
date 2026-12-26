@@ -5,6 +5,8 @@
 import { post, request } from '@kinvolk/headlamp-plugin/lib/ApiProxy';
 import { getKubescapeNamespace } from '../custom-objects/api-queries';
 import { newGuid } from './uuid';
+import { parseWlid } from './wlid';
+export { parseWlid } from './wlid';
 
 /** A command of the operator API, as accepted by its /v1/triggerAction endpoint. */
 export interface OperatorApiCommand {
@@ -30,16 +32,6 @@ const workloadPaths: Record<string, (namespace: string, name: string) => string>
   cronjob: (namespace, name) => `/apis/batch/v1/namespaces/${namespace}/cronjobs/${name}`,
   pod: (namespace, name) => `/api/v1/namespaces/${namespace}/pods/${name}`,
 };
-
-/** The parts of a wlid such as wlid://cluster-prod/namespace-shop/deployment-web. */
-export function parseWlid(
-  wlid: string
-): { cluster: string; namespace: string; kind: string; name: string } | undefined {
-  const match = /^wlid:\/\/cluster-([^/]+)\/namespace-([^/]+)\/([a-z]+)-(.+)$/.exec(wlid);
-  return match
-    ? { cluster: match[1], namespace: match[2], kind: match[3], name: match[4] }
-    : undefined;
-}
 
 /**
  * Scans the images of the workload with the given wlid (kubescape.io/wlid annotation). The

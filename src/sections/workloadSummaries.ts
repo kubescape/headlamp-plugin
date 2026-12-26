@@ -3,6 +3,7 @@
   and kept for a few minutes.
 */
 import { useEffect, useSyncExternalStore } from 'react';
+import { workloadIdentity } from '../common/workloadIdentity';
 import { vulnerabilityManifestSummaryClass, workloadConfigurationScanSummaryClass } from '../model';
 import { paginatedListQuery } from '../query';
 import type { WorkloadRef } from './scannedWorkload';
@@ -40,11 +41,11 @@ export function workloadKey(namespace: string, kind: string, name: string) {
   return `${namespace}/${kind}/${name}`.toLowerCase();
 }
 
-function keyOfSummary(summary: any): string | undefined {
-  const labels = summary.metadata?.labels ?? {};
-  const kind = labels['kubescape.io/workload-kind'];
-  const name = labels['kubescape.io/workload-name'];
-  const namespace = labels['kubescape.io/workload-namespace'] ?? summary.metadata?.namespace;
+function keyOfSummary({
+  kind,
+  name,
+  namespace,
+}: ReturnType<typeof workloadIdentity>): string | undefined {
   return kind && name && namespace ? workloadKey(namespace, kind, name) : undefined;
 }
 
@@ -55,7 +56,9 @@ export function summarizeWorkloads(
 ): WorkloadSummaries {
   const vulnerabilities = new Map<string, WorkloadVulnerabilities>();
   for (const summary of vulnerabilitySummaries) {
-    const key = keyOfSummary(summary);
+    const identity = workloadIdentity(summary.metadata);
+    if (identity.conflict) continue;
+    const key = keyOfSummary(identity);
     if (!key) continue;
     const workload = vulnerabilities.get(key) ?? {
       critical: 0,
@@ -65,7 +68,7 @@ export function summarizeWorkloads(
       containers: [],
     };
     const container: ContainerVulnerabilities = {
-      container: summary.metadata.labels['kubescape.io/workload-container-name'] ?? '',
+      container: identity.container ?? '',
       name: summary.metadata.name,
       critical: 0,
       high: 0,
@@ -82,7 +85,7 @@ export function summarizeWorkloads(
 
   const controls = new Map<string, WorkloadControls>();
   for (const summary of configurationSummaries) {
-    const key = keyOfSummary(summary);
+    const key = keyOfSummary(workloadIdentity(summary.metadata));
     if (!key) continue;
     const counts = summary.spec?.severities ?? {};
     controls.set(key, {

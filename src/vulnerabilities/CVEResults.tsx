@@ -73,6 +73,7 @@ function Workloads(props: Readonly<{ cve: string; workloads: WorkloadScan[] }>) 
             accessorFn: (workload: WorkloadScan) => (
               <HeadlampLink
                 routeName={RoutingName.KubescapeVulnerabilityDetails}
+                activeCluster={workload.cluster}
                 params={{
                   name: workload.manifestName,
                   namespace: workload.namespace,
@@ -129,16 +130,19 @@ function Workloads(props: Readonly<{ cve: string; workloads: WorkloadScan[] }>) 
           },
           {
             header: '',
-            accessorFn: (workload: WorkloadScan) => (
-              <PermittedIconButton
-                check={createExceptionCheck(workload.namespace)}
-                cluster={workload.cluster}
-                title="Create Security Exception"
-                onClick={() => setExceptionFormWorkload(workload)}
-              >
-                <Icon icon="mdi:shield-plus-outline" />
-              </PermittedIconButton>
-            ),
+            accessorFn: (workload: WorkloadScan) =>
+              workload.identityConflict ? (
+                <span>Conflicting workload identity</span>
+              ) : (
+                <PermittedIconButton
+                  check={createExceptionCheck(workload.namespace)}
+                  cluster={workload.cluster}
+                  title="Create Security Exception"
+                  onClick={() => setExceptionFormWorkload(workload)}
+                >
+                  <Icon icon="mdi:shield-plus-outline" />
+                </PermittedIconButton>
+              ),
             gridTemplate: 'auto',
           },
         ]}
@@ -146,6 +150,7 @@ function Workloads(props: Readonly<{ cve: string; workloads: WorkloadScan[] }>) 
       {exceptionFormWorkload && (
         <GuidedVulnerabilityExceptionForm
           cveIds={[cve]}
+          cluster={exceptionFormWorkload.cluster}
           imageRef={exceptionFormWorkload.imageScan?.imageName}
           workloadName={exceptionFormWorkload.name}
           workloadNamespace={exceptionFormWorkload.namespace}

@@ -3,9 +3,11 @@
 */
 import { request } from '@kinvolk/headlamp-plugin/lib/ApiProxy';
 import { getAllowedNamespaces } from '../common/clusterContext';
+import { workloadIdentity } from '../common/workloadIdentity';
 import { getScanTime } from './reportTimestamp';
 
 export interface ImageWorkload {
+  identityConflict: boolean;
   kind: string;
   name: string;
   namespace: string;
@@ -41,12 +43,13 @@ export async function fetchImageWorkloads(
   return lists
     .flatMap(list => list.items ?? [])
     .map((summary: any): ImageWorkload => {
-      const labels = summary.metadata.labels ?? {};
+      const identity = workloadIdentity(summary.metadata);
       return {
-        kind: labels['kubescape.io/workload-kind'] ?? '',
-        name: labels['kubescape.io/workload-name'] ?? summary.metadata.name,
-        namespace: labels['kubescape.io/workload-namespace'] ?? summary.metadata.namespace,
-        container: labels['kubescape.io/workload-container-name'] ?? '',
+        identityConflict: identity.conflict,
+        kind: identity.kind ?? '',
+        name: identity.name ?? summary.metadata.name,
+        namespace: identity.namespace ?? summary.metadata.namespace,
+        container: identity.container ?? '',
         summaryName: summary.metadata.name,
         summaryNamespace: summary.metadata.namespace,
         scannedAt: getScanTime(summary),
