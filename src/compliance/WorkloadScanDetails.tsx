@@ -7,65 +7,110 @@ import {
   NameValueTable,
   SectionBox,
 } from '@kinvolk/headlamp-plugin/lib/CommonComponents';
-import { IconButton, Link, Tooltip } from '@mui/material';
-import { useEffect, useState } from 'react';
+import { Alert, Button, IconButton, Link, Tooltip } from '@mui/material';
+import { useEffect, useReducer, useState } from 'react';
 import { createExceptionCheck, PermittedIconButton } from '../common/permissions';
 import { StatusLabel, StatusLabelProps } from '../common/StatusLabel';
 import HeadlampTable from '../common/Table';
 import { getURLSegments } from '../common/url';
+import { useScanWatch } from '../common/useScanWatch';
 import { GuidedComplianceExceptionForm } from '../exceptions/GuidedComplianceExceptionForm';
 import { RoutingName } from '../index';
 import { fetchObject, workloadConfigurationScanClass } from '../model';
 import { useRegoData } from '../rego';
 import { WorkloadConfigurationScan } from '../softwarecomposition/WorkloadConfigurationScan';
-import { configurationScanContext } from './Compliance';
+import { applyClusterExceptions } from './Compliance';
 
 export default function KubescapeWorkloadConfigurationScanDetails() {
   const [name, namespace, cluster] = getURLSegments(-1, -2, -3);
+  return (
+    <ConfigurationDetails
+      key={JSON.stringify([cluster, namespace, name])}
+      name={name}
+      namespace={namespace}
+      cluster={cluster}
+    />
+  );
+}
+
+function ConfigurationDetails({
+  name,
+  namespace,
+  cluster,
+}: Readonly<{ name: string; namespace: string; cluster: string }>) {
+  const [reloadKey, reload] = useReducer((n: number) => n + 1, 0);
   const [configurationScan, setConfigurationScan] = useState<WorkloadConfigurationScan | null>(
     null
   );
 
-  useEffect(() => {
-    fetchObject(name, namespace, cluster, workloadConfigurationScanClass).then(
-      (result: WorkloadConfigurationScan) => {
-        if (result) {
-          result.metadata.cluster = cluster;
-          const workloadConfigurationScanSummary = configurationScanContext.workloadScans.find(
-            w =>
-              w.metadata.name === result.metadata.name &&
-              w.metadata.namespace === result.metadata.namespace
-          );
+  const [error, setError] = useState('');
+  useScanWatch(
+    cluster,
+    'workloadconfigurationscans',
+    configurationScan?.metadata ?? { name, namespace },
+    reload
+  );
 
-          if (workloadConfigurationScanSummary) {
-            result.exceptedByPolicy = workloadConfigurationScanSummary.exceptedByPolicy;
-            Object.values(result.spec.controls).forEach(control => {
-              control.exceptedByPolicy = Object.values(
-                workloadConfigurationScanSummary.spec.controls
-              ).some(scan => scan.controlID === control.controlID && scan.exceptedByPolicy);
-            });
+  useEffect(() => {
+    let cancelled = false;
+    fetchObject(name, namespace, cluster, workloadConfigurationScanClass)
+      .then(async (result: WorkloadConfigurationScan) => {
+        if (result && !cancelled) {
+          result.metadata.cluster = cluster;
+          const status = await applyClusterExceptions(cluster, [result]);
+          if (cancelled) return;
+          if (status === 'unavailable') {
+            setConfigurationScan(null);
+            setError('Could not load the security exceptions for this scan.');
+            return;
           }
+          setError(
+            status === 'forbidden'
+              ? 'Your permissions limit access to security exceptions. Results may omit exclusions.'
+              : ''
+          );
           setConfigurationScan(result);
         }
-      }
-    );
-  }, []);
+      })
+      .catch(error => {
+        if (cancelled) return;
+        setConfigurationScan(null);
+        if (error?.status === 404) {
+          setError('Configuration scan not found.');
+        } else {
+          console.error(error);
+          setError('Could not load the configuration scan.');
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [cluster, namespace, name, reloadKey]);
   if (!configurationScan) {
-    return <></>;
+    return error ? (
+      <Alert severity="warning" action={<Button onClick={reload}>Retry</Button>}>
+        {error}
+      </Alert>
+    ) : null;
   }
+  const { labels } = configurationScan.metadata;
+  const workloadName = labels['kubescape.io/workload-name'];
+  const workloadNamespace = labels['kubescape.io/workload-namespace'];
+  const workloadKind = labels['kubescape.io/workload-kind'];
 
   return (
     <>
+      {error && <Alert severity="warning">{error}</Alert>}
       <SectionBox title="Workload Configuration Scan" backLink>
         <NameValueTable
           rows={[
             {
               name: 'Name',
-              value: configurationScan.metadata.labels['kubescape.io/workload-name'],
+              value: workloadName,
             },
             {
               name: 'Namespace',
-              value: configurationScan.metadata.labels['kubescape.io/workload-namespace'],
+              value: workloadNamespace,
             },
             {
               name: 'Cluster',
@@ -73,7 +118,7 @@ export default function KubescapeWorkloadConfigurationScanDetails() {
             },
             {
               name: 'Kind',
-              value: configurationScan.metadata.labels['kubescape.io/workload-kind'],
+              value: workloadKind,
             },
             {
               name: 'Last scan',
@@ -81,13 +126,16 @@ export default function KubescapeWorkloadConfigurationScanDetails() {
             },
             {
               name: 'Results',
-              value: getResults(configurationScan),
+              value: error ? 'Exception evaluation incomplete' : getResults(configurationScan),
             },
           ]}
         />
       </SectionBox>
 
-      <Controls workloadConfigurationScan={configurationScan} />
+      <Controls
+        key={JSON.stringify([workloadKind, workloadNamespace, workloadName])}
+        workloadConfigurationScan={configurationScan}
+      />
     </>
   );
 }
@@ -108,6 +156,7 @@ function Controls(props: Readonly<{ workloadConfigurationScan: WorkloadConfigura
     <SectionBox title="Controls">
       <HeadlampTable
         data={Object.values(workloadConfigurationScan.spec.controls)}
+        getRowId={control => control.controlID}
         columns={[
           {
             id: 'Status',

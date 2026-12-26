@@ -19,6 +19,7 @@ import WorkloadDetails, { fetchVulnerabilityManifest } from './WorkloadScanDetai
 
 const mocks = vi.hoisted(() => ({
   request: vi.fn(),
+  stream: vi.fn(),
   imageGet: vi.fn(),
   sbomGet: vi.fn(),
   sbomFilteredGet: vi.fn(),
@@ -57,7 +58,10 @@ vi.mock('../common/url', () => ({
   getURLSegments: () => [mocks.name, 'workloads'],
   useURLSearchParam: (name: string) => [name === 'severity' ? mocks.severity : null, () => {}],
 }));
-vi.mock('@kinvolk/headlamp-plugin/lib/ApiProxy', () => ({ request: mocks.request }));
+vi.mock('@kinvolk/headlamp-plugin/lib/ApiProxy', () => ({
+  request: mocks.request,
+  stream: mocks.stream,
+}));
 vi.mock('@kinvolk/headlamp-plugin/lib/Utils', () => ({ getCluster: () => mocks.cluster }));
 vi.mock('../exceptions/GuidedVulnerabilityExceptionForm', () => ({
   GuidedVulnerabilityExceptionForm: ({ cveIds, acceptRisk }: any) => (
@@ -132,6 +136,7 @@ vi.mock('@kinvolk/headlamp-plugin/lib/CommonComponents', () => ({
 beforeEach(() => {
   mocks.saveToFile.mockReset();
   mocks.request.mockReset();
+  mocks.stream.mockReset().mockImplementation(() => ({ cancel: vi.fn() }));
   mocks.imageGet.mockReset();
   mocks.sbomGet.mockReset();
   mocks.sbomFilteredGet.mockReset();
@@ -193,7 +198,7 @@ it.each(['all', 'relevant', 'both', 'neither'] as const)(
     mocks.request.mockImplementation(async (url: string) =>
       url.includes('summaries/') ? s : manifest()
     );
-    const [, all, relevant] = await fetchVulnerabilityManifest(
+    const { all, relevant } = await fetchVulnerabilityManifest(
       'workload-123',
       'workloads',
       'cluster-b'
@@ -228,7 +233,7 @@ it('reads a report from the operator namespace when it is not where the summary 
     throw Object.assign(new Error('not found'), { status: 404 });
   });
 
-  const [, all] = await fetchVulnerabilityManifest('workload-123', 'workloads', 'cluster-a');
+  const { all } = await fetchVulnerabilityManifest('workload-123', 'workloads', 'cluster-a');
 
   expect(all?.metadata.name).toBe('image-123');
   expect(mocks.request.mock.calls.map(([url]) => url.split('?')[0])).toContain(
@@ -267,7 +272,7 @@ it('isolates failed reports and uses kubescape only for legacy references withou
     if (url.endsWith('/image-123')) throw new Error('not found');
     return manifest(T2);
   });
-  const [, all, relevant] = await fetchVulnerabilityManifest(
+  const { all, relevant } = await fetchVulnerabilityManifest(
     'workload-123',
     'workloads',
     'cluster-a'
@@ -666,17 +671,17 @@ it('skips empty references and missing reference containers without fetching rep
   s.spec.vulnerabilitiesRef.all!.name = '';
   s.spec.vulnerabilitiesRef.relevant!.name = '';
   mocks.request.mockResolvedValue(s);
-  expect((await fetchVulnerabilityManifest('workload-123', 'workloads')).slice(1)).toEqual([
-    null,
-    null,
-  ]);
+  expect(await fetchVulnerabilityManifest('workload-123', 'workloads')).toMatchObject({
+    all: null,
+    relevant: null,
+  });
   expect(mocks.request).toHaveBeenCalledTimes(1);
   Reflect.deleteProperty(s.spec, 'vulnerabilitiesRef');
   mocks.request.mockClear();
-  expect((await fetchVulnerabilityManifest('workload-123', 'workloads')).slice(1)).toEqual([
-    null,
-    null,
-  ]);
+  expect(await fetchVulnerabilityManifest('workload-123', 'workloads')).toMatchObject({
+    all: null,
+    relevant: null,
+  });
   expect(mocks.request).toHaveBeenCalledTimes(1);
 });
 
@@ -868,4 +873,286 @@ it('offers a rescan only for workloads whose scan names the workload', async () 
   render(<WorkloadDetails />);
   await waitFor(() => expect(valueFor('Image last evaluated').textContent).toBe(T1));
   expect(screen.queryByRole('button', { name: 'Rescan' })).toBeNull();
+});
+
+it('refreshes a same-name image report without a summary update and follows changed references', async () => {
+  const first = summary();
+  first.spec.vulnerabilitiesRef.relevant = undefined;
+  let current = first;
+  let image = manifest();
+  mocks.request.mockImplementation(async (url: string) =>
+    url.includes('summaries/') ? current : image
+  );
+
+  const view = render(<WorkloadDetails />);
+  expect(await screen.findByText('CVE-1')).toBeTruthy();
+  expect(valueFor('Image last evaluated').textContent).toBe(T1);
+  expect(mocks.stream).toHaveBeenCalledTimes(2);
+  const watch = (name: string) => {
+    const index = mocks.stream.mock.calls.findIndex(
+      ([url]) =>
+        new URLSearchParams(url.split('?')[1]).get('fieldSelector') === 'metadata.name=' + name
+    );
+    const [url, notify, options] = mocks.stream.mock.calls[index];
+    return { url, notify, options, cancel: mocks.stream.mock.results[index].value.cancel };
+  };
+  const imageWatch = watch('image-123');
+  expect(imageWatch.url).toContain('/namespaces/reports/vulnerabilitymanifests?');
+  expect(imageWatch.options.cluster).toBe('cluster-a');
+
+  image = manifest(T2);
+  image.spec.payload.matches = [match('CVE-2')];
+  await act(async () =>
+    imageWatch.notify({ type: 'MODIFIED', object: { metadata: image.metadata } })
+  );
+  expect(valueFor('Image last evaluated').textContent).toBe(T2);
+  expect(screen.getByText('CVE-2')).toBeTruthy();
+  expect(screen.queryByText('CVE-1')).toBeNull();
+  expect(valueFor('Scan record created').textContent).toBe(T0);
+
+  current = summary();
+  current.spec.vulnerabilitiesRef.all = undefined;
+  image = manifest(T1);
+  image.metadata.name = 'relevant-123';
+  image.metadata.namespace = 'relevant-reports';
+  await act(async () =>
+    watch('workload-123').notify({ type: 'MODIFIED', object: { metadata: current.metadata } })
+  );
+  expect(valueFor('Relevant findings last evaluated').textContent).toBe(T1);
+  expect(watch('relevant-123').url).toContain('/namespaces/relevant-reports/');
+  expect(imageWatch.cancel).toHaveBeenCalledTimes(1);
+
+  view.unmount();
+  for (const { value } of mocks.stream.mock.results) expect(value.cancel).toHaveBeenCalledTimes(1);
+});
+
+it('watches a pending report and ignores late responses from the previous cluster', async () => {
+  const s = summary();
+  s.spec.vulnerabilitiesRef.relevant = undefined;
+  const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+  let resolveOld: (report: ReturnType<typeof manifest>) => void;
+  mocks.request.mockImplementation(async (url: string) => {
+    if (url.includes('summaries/')) return s;
+    throw new Error('pending report');
+  });
+  const view = render(<WorkloadDetails />);
+  await waitFor(() => expect(valueFor('Image last evaluated').textContent).toBe('Unknown'));
+  error.mockRestore();
+
+  mocks.request.mockImplementation(async (url: string, options: { cluster: string }) => {
+    if (url.includes('summaries/')) return s;
+    if (options.cluster === 'cluster-a') return new Promise(resolve => (resolveOld = resolve));
+    return manifest(T2);
+  });
+  await notifyScan(manifest().metadata, 'ADDED');
+  mocks.cluster = 'cluster-b';
+  view.rerender(<WorkloadDetails />);
+  await waitFor(() => expect(valueFor('Image last evaluated').textContent).toBe(T2));
+  await act(async () => resolveOld(manifest(T1)));
+  expect(valueFor('Image last evaluated').textContent).toBe(T2);
+});
+
+function notifyScan(metadata: { name: string; namespace: string }, type = 'MODIFIED') {
+  const watch = mocks.stream.mock.calls.find(
+    ([url], index) =>
+      mocks.stream.mock.results[index].value.cancel.mock.calls.length === 0 &&
+      url.includes('/namespaces/' + metadata.namespace + '/') &&
+      new URLSearchParams(url.split('?')[1]).get('fieldSelector') ===
+        'metadata.name=' + metadata.name
+  );
+  if (!watch) throw new Error(`No watch for ${metadata.namespace}/${metadata.name}`);
+  return act(async () => watch[1]({ type, object: { metadata } }));
+}
+
+it.each(['all', 'relevant'] as const)(
+  'picks up a pending %s report created in the operator namespace',
+  async which => {
+    window.sessionStorage.clear();
+    const s = summary();
+    s.spec.vulnerabilitiesRef[which === 'all' ? 'relevant' : 'all'] = undefined;
+    const ref = s.spec.vulnerabilitiesRef[which]!;
+    const report = manifest(T2);
+    report.metadata.name = ref.name;
+    report.metadata.namespace = 'operator';
+    let available = false;
+    let unavailable = false;
+    mocks.request.mockImplementation(async (url: string) => {
+      if (url.includes('summaries/')) return s;
+      if (url.startsWith('api/v1/pods?'))
+        return { items: [{ metadata: { namespace: 'operator' } }] };
+      if (!url.includes('vulnerabilitymanifests/')) return { items: [] };
+      if (unavailable) throw { status: 503 };
+      if (available && url.includes('/namespaces/operator/')) return report;
+      throw { status: 404 };
+    });
+    const label = which === 'all' ? 'Image last evaluated' : 'Relevant findings last evaluated';
+    render(<WorkloadDetails />);
+    await waitFor(() => expect(valueFor(label).textContent).toBe('Unknown'));
+    const original = mocks.stream.mock.calls.findIndex(([url]) =>
+      url.includes('/namespaces/' + ref.namespace + '/')
+    );
+    expect(original).toBeGreaterThanOrEqual(0);
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.useFakeTimers();
+    try {
+      // A failed refresh cannot rediscover the operator namespace.
+      unavailable = true;
+      await notifyScan(s.metadata);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5000);
+      });
+      expect(screen.getByRole('alert').textContent).toMatch(/refresh/i);
+      unavailable = false;
+      available = true;
+      await notifyScan(report.metadata, 'ADDED');
+      expect(valueFor(label).textContent).toBe(T2);
+      expect(mocks.stream.mock.results[original].value.cancel).toHaveBeenCalled();
+      unavailable = true;
+      await notifyScan(report.metadata);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5000);
+      });
+      expect(screen.getByRole('alert').textContent).toMatch(/refresh/i);
+      // Recovery must still be possible from the operator watch alone.
+      unavailable = false;
+      await notifyScan(report.metadata);
+      expect(screen.queryByRole('alert')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+      log.mockRestore();
+      window.sessionStorage.clear();
+    }
+  }
+);
+
+it('watches a missing image at its reference when the relevant report read fails', async () => {
+  window.sessionStorage.clear();
+  const s = summary();
+  let phase = 'initial';
+  mocks.request.mockImplementation(async (url: string) => {
+    if (url.includes('summaries/')) return s;
+    if (url.startsWith('api/v1/pods?')) return { items: [{ metadata: { namespace: 'operator' } }] };
+    if (!url.includes('vulnerabilitymanifests/')) return { items: [] };
+    const image = url.endsWith('/image-123');
+    if (phase === 'error') throw { status: image ? 404 : 503 };
+    const report = manifest(phase === 'initial' ? T1 : T2);
+    const ref = s.spec.vulnerabilitiesRef[image ? 'all' : 'relevant']!;
+    report.metadata.name = ref.name;
+    report.metadata.namespace = image && phase === 'initial' ? 'operator' : ref.namespace;
+    if (!url.includes('/namespaces/' + report.metadata.namespace + '/')) throw { status: 404 };
+    return report;
+  });
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    render(<WorkloadDetails />);
+    await waitFor(() => expect(valueFor('Image last evaluated').textContent).toBe(T1));
+    phase = 'error';
+    await notifyScan(s.metadata);
+    expect(screen.getByRole('alert').textContent).toMatch(/refresh/i);
+    phase = 'recovered';
+    await notifyScan({ name: 'image-123', namespace: 'reports' }, 'ADDED');
+    expect(valueFor('Image last evaluated').textContent).toBe(T2);
+    expect(screen.queryByRole('alert')).toBeNull();
+  } finally {
+    log.mockRestore();
+    window.sessionStorage.clear();
+  }
+});
+
+it.each(['summary', 'image', 'relevant'])(
+  'keeps the previous results read-only and retries a failed %s refresh',
+  async failed => {
+    const s = summary();
+    const next = summary();
+    next.metadata.labels['kubescape.io/workload-name'] = 'changed';
+    next.spec.vulnerabilitiesRef.all!.name = 'new-image';
+    let status = 'initial';
+    mocks.request.mockImplementation(async (url: string) => {
+      if (url.includes('summaries/')) {
+        if (status === 'error' && failed === 'summary') throw { status: 503 };
+        return status === 'initial' ? s : next;
+      }
+      if (!url.includes('vulnerabilitymanifests/')) return { items: [] };
+      if (status === 'error' && url.endsWith(failed === 'image' ? '/new-image' : '/relevant-123')) {
+        throw { status: 503 };
+      }
+      const report = manifest(status === 'initial' ? T1 : T2);
+      report.metadata.name = url.split('/').pop()!;
+      return report;
+    });
+    render(<WorkloadDetails />);
+    expect(await screen.findByText('CVE-1')).toBeTruthy();
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.useFakeTimers();
+    try {
+      status = 'error';
+      await notifyScan(s.metadata);
+      expect(screen.getByRole('alert').textContent).toMatch(/refresh/i);
+      expect(valueFor('Workload').textContent).toBe('workload');
+      expect(valueFor('Image last evaluated').textContent).toBe(T1);
+      expect(valueFor('Relevant findings last evaluated').textContent).toBe(T1);
+      expect(screen.getByText('CVE-1')).toBeTruthy();
+      expect(
+        screen.queryByRole('button', { name: /Accept the risk|Create Vulnerability Exception/ })
+      ).toBeNull();
+      status = 'recovered';
+      if (failed === 'image') {
+        await notifyScan({ name: 'new-image', namespace: 'reports' }, 'ADDED');
+      } else {
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(5000);
+        });
+      }
+      expect(screen.queryByRole('alert')).toBeNull();
+      expect(valueFor('Workload').textContent).toBe('changed');
+      expect(valueFor('Image last evaluated').textContent).toBe(T2);
+      expect(screen.getByRole('button', { name: 'Create Vulnerability Exception' })).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+      error.mockRestore();
+    }
+  }
+);
+
+it('clears deleted summaries and can watch them return', async () => {
+  const s = summary();
+  let deleted = false;
+  mocks.request.mockImplementation(async (url: string) => {
+    if (!url.includes('summaries/')) return manifest();
+    if (deleted) throw { status: 404 };
+    return s;
+  });
+  render(<WorkloadDetails />);
+  expect(await screen.findByText('CVE-1')).toBeTruthy();
+  deleted = true;
+  await notifyScan(s.metadata, 'DELETED');
+  expect(screen.queryByText('CVE-1')).toBeNull();
+  expect(screen.getByRole('alert').textContent).toMatch(/not found/i);
+  deleted = false;
+  await notifyScan(s.metadata, 'ADDED');
+  expect(screen.getByText('CVE-1')).toBeTruthy();
+});
+
+it('keeps the chosen CVEs in a draft and resets it when the image changes', async () => {
+  let s = summary();
+  let report = manifest();
+  mocks.request.mockImplementation(async (url: string) =>
+    url.includes('summaries/') ? s : report
+  );
+  render(<WorkloadDetails />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Accept the risk of the open CVE' }));
+  report = manifest(T2);
+  report.spec.payload.matches = [match('CVE-2')];
+  await notifyScan(s.metadata);
+  expect(screen.getByText('CVE-2')).toBeTruthy();
+  expect(screen.getByText('Accept risk of CVE-1')).toBeTruthy();
+  s = summary();
+  s.metadata.annotations['kubescape.io/image-tag'] = 'replacement:latest';
+  await notifyScan(s.metadata);
+  expect(screen.queryByText(/Accept risk of/)).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Create Vulnerability Exception' }));
+  expect(screen.getByText('Exception for CVE-2')).toBeTruthy();
+  s = summary();
+  await notifyScan(s.metadata);
+  expect(screen.queryByText(/Exception for/)).toBeNull();
 });
