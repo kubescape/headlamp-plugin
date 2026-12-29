@@ -109,3 +109,31 @@ it('deduplicates only the same cluster/namespace/name tuple', () => {
   const workloads = [a, a, b, c].map(imageScan => ({ imageScan } as WorkloadScan));
   expect(getImageScans(workloads)).toEqual([a, b, c]);
 });
+
+it('reads a long dotted workload name from its WLID when the name label is missing', () => {
+  const name = `kube-controller-manager-${'a'.repeat(45)}.node.example`;
+  const item = summary();
+  delete item.metadata.labels['kubescape.io/workload-name'];
+  item.metadata.annotations = {
+    'kubescape.io/wlid': `wlid://cluster-prod/namespace-workloads/pod-${name}`,
+    'kubescape.io/workload-container-name': 'app',
+  };
+  expect(toWorkloadScan(item, new Map()).name).toBe(name);
+});
+
+it('prefers the WLID and container annotation over conflicting labels', () => {
+  const item = summary();
+  item.metadata.annotations = {
+    'kubescape.io/wlid': 'wlid://cluster-prod/namespace-workloads/Pod-actual.node',
+    'kubescape.io/workload-container-name': 'app',
+  };
+  item.metadata.labels['kubescape.io/workload-kind'] = 'Deployment';
+  item.metadata.labels['kubescape.io/workload-name'] = 'wrong';
+  item.metadata.labels['kubescape.io/workload-container-name'] = 'wrong';
+  expect(toWorkloadScan(item, new Map())).toMatchObject({
+    kind: 'pod',
+    name: 'actual.node',
+    namespace: 'workloads',
+    container: 'app',
+  });
+});
