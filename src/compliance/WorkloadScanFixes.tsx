@@ -355,11 +355,26 @@ const PRINTED_TAG = /^(?:printf|echo)\s+(['"])<[a-z][a-z0-9]*>\1$/;
 
 type FixPath = (string | number)[];
 
-function hasPlaceholder(resource: any, keys: FixPath): boolean {
-  const value: unknown = get(resource, keys);
+function hasPlaceholder(
+  value: unknown,
+  keys: FixPath,
+  seen = { commands: new Set<object>(), other: new Set<object>() }
+): boolean {
+  if (value !== null && typeof value === 'object') {
+    // YAML aliases can be shared or cyclic. A list used as args may also
+    // appear elsewhere, where a printed tag is still a placeholder.
+    const field = keys[keys.length - 1];
+    const visited = field === 'command' || field === 'args' ? seen.commands : seen.other;
+    if (visited.has(value)) {
+      return false;
+    }
+    visited.add(value);
+    return Object.entries(value).some(
+      ([key, child]) => PLACEHOLDER.test(key) || hasPlaceholder(child, [...keys, key], seen)
+    );
+  }
   if (typeof value !== 'string') {
-    // A fix may write a whole object or list containing placeholders.
-    return value !== null && typeof value === 'object' && PLACEHOLDER.test(yaml.dump(value));
+    return false;
   }
   const field = keys[keys.length - 2];
   if ((field === 'command' || field === 'args') && PRINTED_TAG.test(value)) {
@@ -391,7 +406,7 @@ export function fixResource(
     }
   }
 
-  const incomplete = written.some(keys => hasPlaceholder(resource, keys));
+  const incomplete = written.some(keys => hasPlaceholder(get(resource, keys), keys));
   return { fixedYAML: yaml.dump(resource), incomplete };
 }
 
