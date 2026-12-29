@@ -14,7 +14,7 @@ import { getAlertmanagerUrl, KubescapeConfig, kubescapeConfigStore } from '../co
 import { KubescapeSettings, setItemInSessionStorage } from '../common/sessionStorage';
 import { SetupCheck } from '../common/SetupCheck';
 import { SeverityCountStack } from '../common/SeverityCountBox';
-import { readConfigurationScans } from '../compliance/Compliance';
+import { readConfigurationScans, UnverifiedExclusions } from '../compliance/Compliance';
 import { countFailedScans } from '../compliance/workload-scanning';
 import { fetchSecurityExceptions } from '../exceptions/apply-security-exceptions';
 import { RoutingName, useHLSelectedClusters } from '../index';
@@ -95,14 +95,17 @@ function Loading(props: Readonly<{ progress: string }>) {
 }
 
 function ComplianceSummary() {
-  const { scans, loading, progress } =
-    useScans<WorkloadConfigurationScanSummary>(readConfigurationScans);
+  const [unverified, setUnverified] = useState<string[]>([]);
+  const { scans, loading, progress } = useScans<WorkloadConfigurationScanSummary>((...args) =>
+    readConfigurationScans(...args, setUnverified)
+  );
   const { frameworks } = useRegoData();
   const config = kubescapeConfigStore.useConfig()() as KubescapeConfig;
   const names = config?.activeFrameworks?.length ? config.activeFrameworks : defaultFrameworkNames;
 
   return (
     <SectionBox title="Compliance">
+      {!loading && <UnverifiedExclusions clusters={unverified} />}
       {loading || !scans ? (
         <Loading progress={progress} />
       ) : (

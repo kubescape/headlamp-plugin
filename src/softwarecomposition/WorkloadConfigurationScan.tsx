@@ -32,6 +32,7 @@ export namespace WorkloadConfigurationScan {
     };
     status: {
       status: string;
+      subStatus?: string;
     };
     rules: Rule[];
 
