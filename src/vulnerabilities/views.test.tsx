@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import type { Dispatch, ReactNode, SetStateAction } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { vi } from 'vitest';
+import CVEResults from './CVEResults';
 import ImageDetails from './ImageDetails';
 import ImageList from './ImageList';
 import ResourceList from './ResourceList';
@@ -19,6 +20,7 @@ import WorkloadDetails, { fetchVulnerabilityManifest } from './WorkloadScanDetai
 
 const mocks = vi.hoisted(() => ({
   request: vi.fn(),
+  scans: [] as WorkloadScan[],
   imageGet: vi.fn(),
   sbomGet: vi.fn(),
   sbomFilteredGet: vi.fn(),
@@ -47,6 +49,7 @@ vi.mock('../index', () => ({
   },
   useHLSelectedClusters: () => ['cluster-a', 'cluster-b'],
 }));
+vi.mock('./Vulnerabilities', () => ({ vulnerabilityContext: { workloadScans: mocks.scans } }));
 vi.mock('../model', () => ({
   vulnerabilityManifestClass: { useApiGet: mocks.imageGet },
   vulnerabilityManifestSummaryClass: {},
@@ -60,8 +63,8 @@ vi.mock('../common/url', () => ({
 vi.mock('@kinvolk/headlamp-plugin/lib/ApiProxy', () => ({ request: mocks.request }));
 vi.mock('@kinvolk/headlamp-plugin/lib/Utils', () => ({ getCluster: () => mocks.cluster }));
 vi.mock('../exceptions/GuidedVulnerabilityExceptionForm', () => ({
-  GuidedVulnerabilityExceptionForm: ({ cveIds, acceptRisk }: any) => (
-    <div>
+  GuidedVulnerabilityExceptionForm: ({ cveIds, acceptRisk, cluster }: any) => (
+    <div data-cluster={cluster}>
       {acceptRisk ? 'Accept risk of' : 'Exception for'} {cveIds.join(', ')}
     </div>
   ),
@@ -130,6 +133,7 @@ vi.mock('@kinvolk/headlamp-plugin/lib/CommonComponents', () => ({
 }));
 
 beforeEach(() => {
+  mocks.scans.length = 0;
   mocks.saveToFile.mockReset();
   mocks.request.mockReset();
   mocks.imageGet.mockReset();
@@ -868,4 +872,137 @@ it('offers a rescan only for workloads whose scan names the workload', async () 
   render(<WorkloadDetails />);
   await waitFor(() => expect(valueFor('Image last evaluated').textContent).toBe(T1));
   expect(screen.queryByRole('button', { name: 'Rescan' })).toBeNull();
+});
+
+it('shows the full identity of a long-name workload in its vulnerability details', async () => {
+  const name = `kube-controller-manager-${'a'.repeat(45)}.node.example`;
+  const workload = summary();
+  workload.metadata.annotations[
+    'kubescape.io/wlid'
+  ] = `wlid://cluster-prod/namespace-workloads/pod-${name}`;
+  workload.metadata.annotations['kubescape.io/workload-container-name'] = 'app';
+  workload.metadata.labels['kubescape.io/workload-kind'] = 'Pod';
+  delete workload.metadata.labels['kubescape.io/workload-name'];
+  mocks.request.mockImplementation(async (url: string) =>
+    url.includes('summaries/') ? workload : manifest()
+  );
+  render(<WorkloadDetails />);
+  await waitFor(() => expect(valueFor('Workload').textContent).toBe(name));
+  expect(valueFor('Kind').textContent).toBe('Pod');
+  expect(valueFor('Container').textContent).toBe('app');
+});
+
+it('matches a workload-scoped exception to a long-name vulnerability summary', async () => {
+  const name = `kube-controller-manager-${'a'.repeat(45)}.node.example`;
+  const workload = summary();
+  workload.metadata.annotations[
+    'kubescape.io/wlid'
+  ] = `wlid://cluster-prod/namespace-workloads/pod-${name}`;
+  workload.metadata.labels['kubescape.io/workload-kind'] = 'Pod';
+  delete workload.metadata.labels['kubescape.io/workload-name'];
+  const exception = acceptance([{ id: 'CVE-1' }]);
+  exception.spec.match.resources = [{ kind: 'Pod', name }];
+  mocks.request.mockImplementation(async (url: string) => {
+    if (url.endsWith('/clustersecurityexceptions') || url === '/api/v1/namespaces')
+      return { items: [] };
+    if (url.endsWith('/securityexceptions')) return { items: [exception] };
+    return url.includes('summaries/') ? workload : manifest();
+  });
+  render(<WorkloadDetails />);
+  await waitFor(() => expect(screen.getByText('Accepted')).toBeTruthy());
+});
+
+it('shows findings without applying or creating exceptions for conflicting identities', async () => {
+  const item = summary();
+  item.metadata.annotations['kubescape.io/wlid'] =
+    'wlid://cluster-prod/namespace-workloads/deployment-other';
+  const exception = acceptance([{ id: 'CVE-1' }]);
+  exception.spec.match.resources = [{ kind: 'Deployment', name: 'other' }];
+  mocks.request.mockImplementation(async (url: string) => {
+    if (url.endsWith('/clustersecurityexceptions') || url === '/api/v1/namespaces')
+      return { items: [] };
+    if (url.endsWith('/securityexceptions')) return { items: [exception] };
+    return url.includes('summaries/') ? item : manifest();
+  });
+  render(<WorkloadDetails />);
+  expect(await screen.findByText('CVE-1')).toBeTruthy();
+  expect(screen.queryByText('Accepted')).toBeNull();
+  expect(
+    screen.queryByRole('button', { name: /Accept the risk|Create Vulnerability Exception|Rescan/ })
+  ).toBeNull();
+  expect(screen.getByText(/conflicting workload/i)).toBeTruthy();
+});
+
+it('keeps a report with mismatched namespaces visible without offering a scoped action', async () => {
+  const item = summary();
+  item.metadata.annotations['kubescape.io/wlid'] =
+    'wlid://cluster-prod/namespace-other/deployment-workload';
+  const image = toImageScan(manifest());
+  const scan = toWorkloadScan(item, new Map([[getImageScanKey(image), image]]));
+  render(<ResourceList workloadScans={[scan]} />);
+  expect(screen.getByText('workload')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: /Accept the risk/ })).toBeNull();
+  expect(scan.namespace).toBe('workloads');
+});
+
+it('opens the CVE report and its exception form in the workload’s cluster', async () => {
+  mocks.name = 'CVE-1';
+  const item = summary();
+  const name = 'a'.repeat(64);
+  delete item.metadata.labels['kubescape.io/workload-name'];
+  item.metadata.annotations[
+    'kubescape.io/wlid'
+  ] = `wlid://cluster-prod/namespace-workloads/deployment-${name}`;
+  item.metadata.cluster = 'cluster-b';
+  const image = toImageScan(manifest());
+  image.cluster = item.metadata.cluster;
+  mocks.scans.push(toWorkloadScan(item, new Map([[getImageScanKey(image), image]])));
+  render(<CVEResults />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Create Security Exception' }));
+  expect(screen.getByText('Exception for CVE-1').getAttribute('data-cluster')).toBe('cluster-b');
+  expect(screen.getByText(name).getAttribute('href')).toBe(
+    '/cluster-b/workload/workloads/workload-123'
+  );
+});
+
+it('keeps a host summary actionable in the storage namespace, unlike a deployment in host', () => {
+  const item = summary();
+  item.metadata.namespace = 'custom-storage';
+  item.metadata.labels['kubescape.io/workload-namespace'] = 'host';
+  item.metadata.labels['kubescape.io/workload-name'] = 'node.a';
+  const image = toImageScan(manifest());
+  const scan = (kind: string) => {
+    item.metadata.labels['kubescape.io/workload-kind'] = kind;
+    item.metadata.annotations[
+      'kubescape.io/wlid'
+    ] = `wlid://cluster-test/namespace-host/${kind}-node.a`;
+    return toWorkloadScan(item, new Map([[getImageScanKey(image), image]]));
+  };
+  expect(scan('deployment').identityConflict).toBe(true);
+  const host = scan('host');
+  expect(host.identityConflict).toBe(false);
+  expect(host.namespace).toBe('custom-storage');
+  render(<ResourceList workloadScans={[host]} />);
+  expect(screen.getByRole('button', { name: /Accept the risk/ })).toBeTruthy();
+});
+
+it('keeps the image findings link without linking to a disputed workload', async () => {
+  let receive: (item: any) => void = () => {};
+  mocks.imageGet.mockImplementation((callback: typeof receive) => {
+    receive = callback;
+  });
+  const item = summary();
+  item.metadata.annotations['kubescape.io/wlid'] =
+    'wlid://cluster-prod/namespace-workloads/deployment-other';
+  mocks.request.mockImplementation(async (url: string) => ({
+    items: url.includes('vulnerabilitymanifestsummaries?labelSelector=') ? [item] : [],
+  }));
+  render(<ImageDetails />);
+  const report = manifest();
+  report.metadata.labels = { 'kubescape.io/image-id': 'example' };
+  await act(async () => receive({ metadata: report.metadata, jsonData: report }));
+  const findings = await screen.findByText('Findings', { selector: 'a' });
+  expect(findings.getAttribute('href')).toBe('/cluster-a/workload/workloads/workload-123');
+  expect(screen.queryByText('other', { selector: 'a' })).toBeNull();
+  expect(screen.getByText(/conflicting workload identity/i)).toBeTruthy();
 });

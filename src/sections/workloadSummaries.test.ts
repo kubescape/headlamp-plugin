@@ -173,3 +173,30 @@ it('gives a namespace without Kubescape results empty summaries', async () => {
 
   expect(cachedWorkloadSummaries('cluster-b', 'shop')!.vulnerabilities.size).toBe(0);
 });
+
+it('includes a long dotted workload whose name is present only in its WLID', () => {
+  const name = `kube-controller-manager-${'a'.repeat(45)}.node.example`;
+  const item: any = vulnerabilitySummary('app', 1, 0);
+  item.metadata.name = 'pod.long-app-hash';
+  item.metadata.labels['kubescape.io/workload-kind'] = 'Pod';
+  delete item.metadata.labels['kubescape.io/workload-name'];
+  item.metadata.annotations = {
+    'kubescape.io/wlid': `wlid://cluster-prod/namespace-shop/pod-${name}`,
+    'kubescape.io/workload-container-name': 'app',
+  };
+  expect(
+    summarizeWorkloads([item], []).vulnerabilities.get(`shop/pod/${name}`)?.containers[0].name
+  ).toBe('pod.long-app-hash');
+});
+
+it('omits a conflicting report from both workloads’ totals', () => {
+  const item = vulnerabilitySummary('app', 1, 0);
+  const conflicting = {
+    ...item,
+    metadata: {
+      ...item.metadata,
+      annotations: { 'kubescape.io/wlid': 'wlid://cluster-prod/namespace-shop/deployment-other' },
+    },
+  };
+  expect(summarizeWorkloads([conflicting], []).vulnerabilities.size).toBe(0);
+});
